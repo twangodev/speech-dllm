@@ -4,7 +4,9 @@ from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
+import soundfile
 
+from speech_dllm.backends.cosyvoice3 import token_cache_preparation as preparation_module
 from speech_dllm.backends.cosyvoice3.token_cache_preparation import (
     CosyVoice3TokenCachePreparer,
 )
@@ -57,6 +59,24 @@ def test_token_cache_preparation_resumes_then_atomically_publishes(tmp_path: Pat
     assert resumed.cache_directory is not None
     cache = TokenCacheReader(resumed.cache_directory)
     cache.require_exact_coverage(("a", "b"))
+
+
+def test_token_lengths_use_stride_four_ceiling_division() -> None:
+    feature_lengths = np.asarray([4, 5, 3_109], dtype=np.int32)
+
+    token_lengths = preparation_module._token_lengths_for_feature_lengths(feature_lengths)
+
+    assert token_lengths.tolist() == [1, 2, 778]
+
+
+def test_feature_loading_accepts_long_libritts_utterances(tmp_path: Path) -> None:
+    audio_path = tmp_path / "long.wav"
+    soundfile.write(audio_path, np.zeros(31 * 16_000, dtype=np.float32), 16_000)
+
+    features = preparation_module._load_whisper_features(audio_path)
+
+    assert features.shape[0] == 128
+    assert features.shape[1] > 3_000
 
 
 def _record(utterance_id: str, corpus_root: Path) -> ManifestRecord:

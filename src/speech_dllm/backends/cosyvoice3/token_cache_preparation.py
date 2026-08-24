@@ -112,7 +112,7 @@ class CosyVoice3BatchSpeechTokenizer:
                 inputs[1].name: feature_lengths,
             },
         )[0]
-        token_lengths = feature_lengths // 4
+        token_lengths = _token_lengths_for_feature_lengths(feature_lengths)
         return tuple(
             np.asarray(tokens[:token_length], dtype=np.int64).reshape(-1, 1)
             for tokens, token_length in zip(raw_tokens, token_lengths, strict=True)
@@ -246,6 +246,7 @@ def cosyvoice3_token_cache_fingerprint(
             "n_mels": 128,
             "onnxruntime_version": str(onnxruntime.__version__),
             "soundfile_version": str(soundfile.__version__),
+            "token_length_rule": "ceil(feature_frames/4)",
             "torch_version": str(torch.__version__),
             "torchaudio_version": str(torchaudio.__version__),
             "tokenizer_filename": TOKENIZER_FILENAME,
@@ -277,6 +278,12 @@ def _load_whisper_features(audio_path: Path) -> torch.Tensor:
     waveform = waveform.mean(dim=0, keepdim=True)
     if sample_rate != 16_000:
         waveform = torchaudio.functional.resample(waveform, sample_rate, 16_000)
-    if waveform.shape[1] > 30 * 16_000:
-        raise ValueError(f"CosyVoice tokenizer supports at most 30 seconds: {audio_path}")
     return whisper_log_mel_spectrogram(waveform, n_mels=128).squeeze(0)
+
+
+def _token_lengths_for_feature_lengths(
+    feature_lengths: npt.NDArray[np.int32],
+) -> npt.NDArray[np.int32]:
+    """Match the tokenizer's stride-four convolution with ceiling division."""
+
+    return (feature_lengths + 3) // 4
