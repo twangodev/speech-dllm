@@ -115,7 +115,16 @@ def run_cosyvoice3_training(
     if selected_device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("CosyVoice DELTA training requires a visible CUDA device")
     torch.backends.cuda.matmul.allow_tf32 = settings.tf32
-    torch.cuda.set_per_process_memory_fraction(settings.maximum_vram_fraction, selected_device)
+    configured_device_index = cast(int | None, selected_device.index)
+    selected_device_index = (
+        configured_device_index
+        if configured_device_index is not None
+        else torch.cuda.current_device()
+    )
+    torch.cuda.set_per_process_memory_fraction(
+        settings.maximum_vram_fraction,
+        selected_device_index,
+    )
     _seed_everything(recipe.experiment.seed)
 
     source = CosyVoiceSourceCheckout(Path(source_directory), source_revision)
