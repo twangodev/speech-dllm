@@ -167,6 +167,23 @@ class EvaluationRecipe(StrictRecipeModel):
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+class WandbTrackingRecipe(StrictRecipeModel):
+    """Optional remote mirror; local run artifacts remain authoritative."""
+
+    project: NonEmptyString
+    entity: NonEmptyString | None = None
+    run_name: NonEmptyString | None = None
+    group: NonEmptyString | None = None
+    job_type: NonEmptyString | None = None
+    tags: tuple[NonEmptyString, ...] = ()
+    mode: Literal["online", "offline"] = "online"
+    checkpoint_artifacts: Literal["none", "final", "all"] = "none"
+
+
+class TrackingRecipe(StrictRecipeModel):
+    wandb: WandbTrackingRecipe | None = None
+
+
 class ExperimentRecipe(StrictRecipeModel):
     """Fully resolved experiment; inheritance exists only in source YAML."""
 
@@ -181,6 +198,7 @@ class ExperimentRecipe(StrictRecipeModel):
     sampling: SamplingRecipe
     optimization: OptimizationRecipe
     evaluation: EvaluationRecipe = Field(default_factory=EvaluationRecipe)
+    tracking: TrackingRecipe = Field(default_factory=TrackingRecipe)
     extensions: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")

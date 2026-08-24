@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from speech_dllm.experiments.experiment_recipe import ExperimentRecipe
 from speech_dllm.experiments.recipe_loading import (
@@ -121,3 +122,30 @@ def test_all_tracked_experiment_recipes_resolve() -> None:
     assert experiment_paths
     for experiment_path in experiment_paths:
         load_recipe(experiment_path)
+
+
+def test_wandb_tracking_recipe_is_optional_and_strict() -> None:
+    recipe = ExperimentRecipe.model_validate(
+        {
+            **_base_recipe(),
+            "tracking": {
+                "wandb": {
+                    "project": "speech-dllm",
+                    "mode": "offline",
+                    "checkpoint_artifacts": "final",
+                }
+            },
+        }
+    )
+
+    assert recipe.tracking.wandb is not None
+    assert recipe.tracking.wandb.project == "speech-dllm"
+    assert recipe.tracking.wandb.checkpoint_artifacts == "final"
+
+    with pytest.raises(ValidationError, match="unexpected"):
+        ExperimentRecipe.model_validate(
+            {
+                **_base_recipe(),
+                "tracking": {"wandb": {"project": "speech-dllm", "unexpected": True}},
+            }
+        )

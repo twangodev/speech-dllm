@@ -14,20 +14,34 @@ from speech_dllm.training.engine import (
     TrainingLoopConfig,
     TrainingState,
 )
-from speech_dllm.training.metrics import JsonlMetricWriter, MetricEvent
+from speech_dllm.training.metrics import (
+    CompositeMetricSink,
+    JsonlMetricWriter,
+    MetricEvent,
+    MetricSink,
+)
 from speech_dllm.training.ports import AccelerateRuntime, SingleDeviceRuntime, TrainingRuntime
 from speech_dllm.training.training_step import (
     MaskedDenoisingTrainingStep,
     TrainingStepResult,
 )
+from speech_dllm.training.wandb_tracking import (
+    WandbArtifactSpec,
+    WandbRunConfiguration,
+    WandbTrackingSink,
+    WandbUnavailableError,
+    initialize_wandb_from_recipe,
+)
 
 __all__ = [
     "AccelerateRuntime",
     "CheckpointManifest",
+    "CompositeMetricSink",
     "EmptyTrainingDataError",
     "JsonlMetricWriter",
     "MaskedDenoisingTrainingStep",
     "MetricEvent",
+    "MetricSink",
     "RngState",
     "SingleDeviceRuntime",
     "TorchGeneratorState",
@@ -37,6 +51,11 @@ __all__ = [
     "TrainingRuntime",
     "TrainingState",
     "TrainingStepResult",
+    "WandbArtifactSpec",
+    "WandbRunConfiguration",
+    "WandbTrackingSink",
+    "WandbUnavailableError",
     "capture_rng_state",
+    "initialize_wandb_from_recipe",
     "restore_rng_state",
 ]

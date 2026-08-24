@@ -12,6 +12,8 @@ from speech_dllm.experiments.experiment_recipe import (
     OptimizationRecipe,
     SamplingRecipe,
     TokenRecipe,
+    TrackingRecipe,
+    WandbTrackingRecipe,
 )
 from speech_dllm.experiments.provenance import (
     ArtifactIdentity,
@@ -55,7 +57,9 @@ __all__ = [
     "RunRecordWriter",
     "SamplingRecipe",
     "TokenRecipe",
+    "TrackingRecipe",
     "UpstreamState",
+    "WandbTrackingRecipe",
     "capture_git_state",
     "load_recipe",
     "with_max_steps",

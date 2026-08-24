@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,7 @@ from speech_dllm.experiments.provenance import sha256_file
 from speech_dllm.runtime.disk_guard import GIB, DiskSpacePolicy
 from speech_dllm.sampling import CategoricalTokenProposal, IterativeMaskedSampler
 from speech_dllm.training import (
+    CompositeMetricSink,
     JsonlMetricWriter,
     MaskedDenoisingTrainingStep,
     MetricEvent,
@@ -49,6 +51,9 @@ from speech_dllm.training import (
     TrainingLoop,
     TrainingLoopConfig,
     TrainingState,
+    WandbArtifactSpec,
+    WandbTrackingSink,
+    initialize_wandb_from_recipe,
 )
 
 
@@ -117,7 +122,19 @@ def run_synthetic_experiment(
         )
     )
 
+    wandb_sink: WandbTrackingSink | None = None
     try:
+        wandb_sink = initialize_wandb_from_recipe(
+            resolved_recipe,
+            local_run_id=run.path.name,
+            run_directory=run.path,
+        )
+        local_metric_sink = JsonlMetricWriter(run.path / "metrics" / "training.jsonl")
+        metric_sink = (
+            CompositeMetricSink(local_metric_sink, wandb_sink)
+            if wandb_sink is not None
+            else local_metric_sink
+        )
         model = SyntheticTokenDenoiser(
             layout=settings.layout,
             architecture=SyntheticDenoiserArchitecture(
@@ -153,7 +170,7 @@ def run_synthetic_experiment(
         checkpoint_store.disk_space_policy.require_capacity(checkpoint_store.root)
 
         def checkpoint(state: TrainingState) -> None:
-            checkpoint_store.save(
+            checkpoint_path = checkpoint_store.save(
                 f"step-{state.global_step:08d}",
                 components={
                     "diffusion_generator": TorchGeneratorState(random_generator),
@@ -162,6 +179,33 @@ def run_synthetic_experiment(
                 },
                 training_state=asdict(state),
             )
+            tracking = recipe.tracking.wandb
+            is_final = state.global_step >= total_steps
+            if (
+                wandb_sink is not None
+                and tracking is not None
+                and (
+                    tracking.checkpoint_artifacts == "all"
+                    or (tracking.checkpoint_artifacts == "final" and is_final)
+                )
+            ):
+                wandb_sink.publish_artifact(
+                    WandbArtifactSpec(
+                        path=checkpoint_path,
+                        name=_wandb_checkpoint_name(run.path.name),
+                        artifact_type="training-checkpoint",
+                        aliases=(
+                            f"step-{state.global_step:08d}",
+                            "latest",
+                            *(("final",) if is_final else ()),
+                        ),
+                        metadata={
+                            "global_step": state.global_step,
+                            "local_run_id": run.path.name,
+                            "recipe_sha256": resolved_recipe.digest,
+                        },
+                    )
+                )
 
         loop = TrainingLoop(
             config=TrainingLoopConfig(
@@ -177,7 +221,7 @@ def run_synthetic_experiment(
             optimizer=optimizer,
             training_batches=dataset,
             training_step=training_step,
-            metric_writer=JsonlMetricWriter(run.path / "metrics" / "training.jsonl"),
+            metric_writer=metric_sink,
             checkpoint=checkpoint,
         )
         final_state = loop.run()
@@ -188,13 +232,16 @@ def run_synthetic_experiment(
             temperature=recipe.sampling.proposal.temperature,
             seed=recipe.experiment.seed + 1,
         )
-        JsonlMetricWriter(run.path / "metrics" / "evaluation.jsonl").write(
-            MetricEvent(
-                step=final_state.global_step,
-                split="validation",
-                metrics={"reconstruction_accuracy": reconstruction_accuracy},
-            )
+        evaluation_event = MetricEvent(
+            step=final_state.global_step,
+            split="validation",
+            metrics={"reconstruction_accuracy": reconstruction_accuracy},
         )
+        JsonlMetricWriter(run.path / "metrics" / "evaluation.jsonl").write(evaluation_event)
+        if wandb_sink is not None:
+            wandb_sink.write(evaluation_event)
+            wandb_sink.finish()
+            wandb_sink = None
         run.records.append(
             RunRecord(
                 sequence=1,
@@ -213,6 +260,9 @@ def run_synthetic_experiment(
             reconstruction_accuracy=reconstruction_accuracy,
         )
     except BaseException as error:
+        if wandb_sink is not None:
+            with suppress(Exception):
+                wandb_sink.finish(exit_code=1)
         run.records.append(
             RunRecord(
                 sequence=1,
@@ -285,6 +335,11 @@ def _hardware_identity(device: torch.device) -> dict[str, JsonValue]:
             }
         )
     return identity
+
+
+def _wandb_checkpoint_name(local_run_id: str) -> str:
+    run_digest = hashlib.sha256(local_run_id.encode("utf-8")).hexdigest()[:16]
+    return f"run-{run_digest}-checkpoint"
 
 
 def synthetic_dataset_digest(settings: SyntheticExperimentSettings, batch_size: int) -> str:

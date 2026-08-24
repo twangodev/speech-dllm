@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +48,7 @@ from speech_dllm.experiments import (
 from speech_dllm.experiments.provenance import sha256_file
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
 from speech_dllm.training import (
+    CompositeMetricSink,
     JsonlMetricWriter,
     MaskedDenoisingTrainingStep,
     SingleDeviceRuntime,
@@ -55,6 +57,9 @@ from speech_dllm.training import (
     TrainingLoop,
     TrainingLoopConfig,
     TrainingState,
+    WandbArtifactSpec,
+    WandbTrackingSink,
+    initialize_wandb_from_recipe,
 )
 
 DEFAULT_COSYVOICE3_INSTRUCTION = "You are a helpful assistant.<|endofprompt|>"
@@ -79,7 +84,8 @@ def run_cosyvoice3_training(
     if max_steps is not None:
         resolved_recipe = with_max_steps(resolved_recipe, max_steps)
     recipe = resolved_recipe.recipe
-    if recipe.optimization.max_steps is None:
+    total_steps = recipe.optimization.max_steps
+    if total_steps is None:
         raise ValueError(
             "DELTA-TTS does not report total training steps; provide --max-steps so the "
             "choice is materialized into run provenance"
@@ -158,7 +164,19 @@ def run_cosyvoice3_training(
         )
     )
 
+    wandb_sink: WandbTrackingSink | None = None
     try:
+        wandb_sink = initialize_wandb_from_recipe(
+            resolved_recipe,
+            local_run_id=run.path.name,
+            run_directory=run.path,
+        )
+        local_metric_sink = JsonlMetricWriter(run.path / "metrics" / "training.jsonl")
+        metric_sink = (
+            CompositeMetricSink(local_metric_sink, wandb_sink)
+            if wandb_sink is not None
+            else local_metric_sink
+        )
         lora = recipe.model.trainable.lora
         local_convolution = recipe.model.trainable.local_convolution
         loaded = load_cosyvoice3_delta_backend(
@@ -225,7 +243,7 @@ def run_cosyvoice3_training(
         checkpoint_store.disk_space_policy.require_capacity(checkpoint_store.root)
 
         def checkpoint(state: TrainingState) -> None:
-            checkpoint_store.save(
+            checkpoint_path = checkpoint_store.save(
                 f"step-{state.global_step:08d}",
                 components={
                     "adaptation": TrainableParameterState(model),
@@ -235,10 +253,37 @@ def run_cosyvoice3_training(
                 },
                 training_state=asdict(state),
             )
+            tracking = recipe.tracking.wandb
+            is_final = state.global_step >= total_steps
+            if (
+                wandb_sink is not None
+                and tracking is not None
+                and (
+                    tracking.checkpoint_artifacts == "all"
+                    or (tracking.checkpoint_artifacts == "final" and is_final)
+                )
+            ):
+                wandb_sink.publish_artifact(
+                    WandbArtifactSpec(
+                        path=checkpoint_path,
+                        name=_wandb_checkpoint_name(run.path.name),
+                        artifact_type="training-checkpoint",
+                        aliases=(
+                            f"step-{state.global_step:08d}",
+                            "latest",
+                            *(("final",) if is_final else ()),
+                        ),
+                        metadata={
+                            "global_step": state.global_step,
+                            "local_run_id": run.path.name,
+                            "recipe_sha256": resolved_recipe.digest,
+                        },
+                    )
+                )
 
         final_state = TrainingLoop(
             config=TrainingLoopConfig(
-                max_steps=recipe.optimization.max_steps,
+                max_steps=total_steps,
                 gradient_accumulation_steps=settings.gradient_accumulation_steps,
                 log_every_steps=settings.log_every_steps,
                 checkpoint_every_steps=settings.checkpoint_every_steps,
@@ -253,11 +298,14 @@ def run_cosyvoice3_training(
             scheduler=scheduler,
             training_batches=dataset,
             training_step=training_step,
-            metric_writer=JsonlMetricWriter(run.path / "metrics" / "training.jsonl"),
+            metric_writer=metric_sink,
             checkpoint=checkpoint,
         ).run()
         if final_state.global_step % settings.checkpoint_every_steps:
             checkpoint(final_state)
+        if wandb_sink is not None:
+            wandb_sink.finish()
+            wandb_sink = None
         run.records.append(
             RunRecord(
                 sequence=1,
@@ -269,6 +317,9 @@ def run_cosyvoice3_training(
         )
         return CosyVoice3TrainingResult(run.path, final_state)
     except BaseException as error:
+        if wandb_sink is not None:
+            with suppress(Exception):
+                wandb_sink.finish(exit_code=1)
         run.records.append(
             RunRecord(
                 sequence=1,
@@ -310,3 +361,8 @@ def _hardware_identity(device: torch.device) -> dict[str, JsonValue]:
         "gpu_memory_bytes": properties.total_memory,
         "compute_capability": f"{properties.major}.{properties.minor}",
     }
+
+
+def _wandb_checkpoint_name(local_run_id: str) -> str:
+    run_digest = hashlib.sha256(local_run_id.encode("utf-8")).hexdigest()[:16]
+    return f"run-{run_digest}-checkpoint"

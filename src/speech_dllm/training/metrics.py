@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from typing import Protocol
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,25 @@ class MetricEvent:
             "metrics": dict(sorted(self.metrics.items())),
             "counters": dict(sorted(self.counters.items())),
         }
+
+
+class MetricSink(Protocol):
+    """Destination for one validated training or evaluation metric event."""
+
+    def write(self, event: MetricEvent) -> None: ...
+
+
+class CompositeMetricSink:
+    """Write locally first, then mirror the same event to optional secondary sinks."""
+
+    def __init__(self, primary: MetricSink, *mirrors: MetricSink) -> None:
+        self.primary = primary
+        self.mirrors = mirrors
+
+    def write(self, event: MetricEvent) -> None:
+        self.primary.write(event)
+        for mirror in self.mirrors:
+            mirror.write(event)
 
 
 class JsonlMetricWriter:

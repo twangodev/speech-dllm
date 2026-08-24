@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import torch
+import yaml
 
 from speech_dllm.backends.synthetic import (
     SyntheticDenoiserArchitecture,
@@ -14,6 +16,7 @@ from speech_dllm.backends.synthetic import (
 )
 from speech_dllm.diffusion import AbsorbingMaskCorruption
 from speech_dllm.experiments import load_recipe
+from speech_dllm.training import MetricEvent, WandbArtifactSpec
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SYNTHETIC_RECIPE = REPOSITORY_ROOT / "recipes/sanity/synthetic_masked_denoising.yaml"
@@ -74,3 +77,104 @@ def test_synthetic_runner_records_train_checkpoint_and_evaluation(tmp_path: Path
         .splitlines()
     ]
     assert statuses == ["running", "completed"]
+
+
+def test_synthetic_runner_mirrors_metrics_checkpoint_and_lifecycle_to_wandb(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    class TrackingSink:
+        def __init__(self) -> None:
+            self.events: list[MetricEvent] = []
+            self.artifacts: list[WandbArtifactSpec] = []
+            self.finish_codes: list[int] = []
+
+        def write(self, event: MetricEvent) -> None:
+            self.events.append(event)
+
+        def publish_artifact(self, specification: WandbArtifactSpec) -> object:
+            self.artifacts.append(specification)
+            return specification
+
+        def finish(self, *, exit_code: int = 0) -> None:
+            self.finish_codes.append(exit_code)
+
+    recipe_path = tmp_path / "wandb-synthetic.yaml"
+    recipe_path.write_text(
+        yaml.safe_dump(
+            {
+                "extends": str(SYNTHETIC_RECIPE),
+                "tracking": {
+                    "wandb": {
+                        "project": "speech-dllm",
+                        "checkpoint_artifacts": "final",
+                    }
+                },
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    tracking_sink = TrackingSink()
+    monkeypatch.setattr(
+        "speech_dllm.backends.synthetic.runner.initialize_wandb_from_recipe",
+        lambda *args, **kwargs: tracking_sink,
+    )
+    run_directory = tmp_path / "tracked-run"
+
+    run_synthetic_experiment(
+        load_recipe(recipe_path),
+        run_directory=run_directory,
+        repository_root=REPOSITORY_ROOT,
+        max_steps=1,
+    )
+
+    assert [event.split for event in tracking_sink.events] == ["train", "validation"]
+    assert tracking_sink.finish_codes == [0]
+    assert len(tracking_sink.artifacts) == 1
+    checkpoint_artifact = tracking_sink.artifacts[0]
+    assert checkpoint_artifact.path.is_dir()
+    assert checkpoint_artifact.aliases == ("step-00000001", "latest", "final")
+    assert (run_directory / "metrics/training.jsonl").is_file()
+    assert (run_directory / "metrics/evaluation.jsonl").is_file()
+
+
+def test_synthetic_runner_preserves_local_metric_before_wandb_failure(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    class FailingTrackingSink:
+        def __init__(self) -> None:
+            self.finish_codes: list[int] = []
+
+        def write(self, event: MetricEvent) -> None:
+            raise RuntimeError("wandb unavailable during log")
+
+        def finish(self, *, exit_code: int = 0) -> None:
+            self.finish_codes.append(exit_code)
+
+    tracking_sink = FailingTrackingSink()
+    monkeypatch.setattr(
+        "speech_dllm.backends.synthetic.runner.initialize_wandb_from_recipe",
+        lambda *args, **kwargs: tracking_sink,
+    )
+    run_directory = tmp_path / "failed-tracked-run"
+
+    with pytest.raises(RuntimeError, match="wandb unavailable during log"):
+        run_synthetic_experiment(
+            load_recipe(SYNTHETIC_RECIPE),
+            run_directory=run_directory,
+            repository_root=REPOSITORY_ROOT,
+            max_steps=1,
+        )
+
+    assert tracking_sink.finish_codes == [1]
+    local_metrics = (
+        run_directory / "metrics/training.jsonl"
+    ).read_text(encoding="utf-8").splitlines()
+    assert len(local_metrics) == 1
+    events = [
+        json.loads(line)
+        for line in (run_directory / "metrics/events.jsonl").read_text().splitlines()
+    ]
+    assert [event["event"] for event in events] == ["status", "failure"]

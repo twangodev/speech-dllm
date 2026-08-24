@@ -23,6 +23,7 @@ training = [
     "accelerate>=1.2,<2",
     "peft>=0.14,<1",
     "tensorboard>=2.18,<3",
+    "wandb>=0.19,<1",
 ]
 data = [
     "pyarrow>=18,<24",

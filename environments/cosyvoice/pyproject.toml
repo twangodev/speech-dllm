@@ -14,6 +14,7 @@ dependencies = [
     "protobuf>=4.25,<6",
     "pyworld==0.3.4",
     "transformers==4.51.3",
+    "wandb>=0.19,<1",
     "x-transformers==2.11.24",
     "wetext==0.0.4",
 ]

@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from speech_dllm.training.metrics import JsonlMetricWriter, MetricEvent
+from speech_dllm.training.metrics import MetricEvent, MetricSink
 from speech_dllm.training.ports import TrainingRuntime
 from speech_dllm.training.training_step import TrainingStepResult
 
@@ -96,7 +96,7 @@ class TrainingLoop:
         training_batches: Iterable[Any],
         training_step: Callable[[Any], TrainingStepResult],
         scheduler: Any | None = None,
-        metric_writer: JsonlMetricWriter | None = None,
+        metric_writer: MetricSink | None = None,
         validation: ValidationCallback | None = None,
         checkpoint: CheckpointCallback | None = None,
     ) -> None:
