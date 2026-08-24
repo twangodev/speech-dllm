@@ -125,6 +125,7 @@ def run_cosyvoice3_training(
         settings.maximum_vram_fraction,
         selected_device_index,
     )
+    torch.cuda.reset_peak_memory_stats(selected_device_index)
     _seed_everything(recipe.experiment.seed)
 
     source = CosyVoiceSourceCheckout(Path(source_directory), source_revision)
@@ -337,6 +338,7 @@ def run_cosyvoice3_training(
         ).run()
         if final_state.global_step % settings.checkpoint_every_steps:
             checkpoint(final_state)
+        peak_vram_bytes = int(torch.cuda.max_memory_allocated(selected_device_index))
         if wandb_sink is not None:
             wandb_sink.finish()
             wandb_sink = None
@@ -346,7 +348,10 @@ def run_cosyvoice3_training(
                 timestamp=datetime.now(timezone.utc),
                 event="status",
                 step=final_state.global_step,
-                payload={"status": "completed"},
+                payload={
+                    "status": "completed",
+                    "peak_vram_bytes": peak_vram_bytes,
+                },
             )
         )
         return CosyVoice3TrainingResult(run.path, final_state)
