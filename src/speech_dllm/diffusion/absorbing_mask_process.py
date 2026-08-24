@@ -18,8 +18,6 @@ ConditioningT = TypeVar("ConditioningT")
 class AbsorbingMaskCorruption:
     """Mask each corruptible token independently with probability ``t``."""
 
-    ensure_mask_per_nonempty_example: bool = True
-
     def corrupt(
         self,
         problem: DenoisingProblem[ConditioningT],
@@ -48,42 +46,8 @@ class AbsorbingMaskCorruption:
         mask_probabilities = noise_levels[:, None, None]
         unknown = problem.corruptible_positions.values & (random_values < mask_probabilities)
 
-        if self.ensure_mask_per_nonempty_example:
-            unknown = self._ensure_masked_position(
-                unknown,
-                problem.corruptible_positions.values,
-                noise_levels,
-                generator,
-            )
-
         return DenoisingState(
             noisy_tokens=clean.corrupt(TokenPositionMask(unknown)),
             noise_levels=noise_levels,
             iteration=0,
         )
-
-    @staticmethod
-    def _ensure_masked_position(
-        unknown: Tensor,
-        eligible: Tensor,
-        noise_levels: Tensor,
-        generator: Generator | None,
-    ) -> Tensor:
-        unknown = unknown.clone()
-        for batch_index in range(unknown.shape[0]):
-            if noise_levels[batch_index].item() == 0 or bool(unknown[batch_index].any().item()):
-                continue
-            candidates = torch.nonzero(
-                eligible[batch_index].flatten(),
-                as_tuple=False,
-            ).flatten()
-            if candidates.numel() == 0:
-                continue
-            selected_offset = torch.randint(
-                candidates.numel(),
-                size=(),
-                device=candidates.device,
-                generator=generator,
-            )
-            unknown[batch_index].view(-1)[candidates[selected_offset]] = True
-        return unknown

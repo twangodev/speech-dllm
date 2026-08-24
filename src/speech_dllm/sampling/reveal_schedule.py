@@ -33,7 +33,7 @@ class CosineRevealSchedule:
 class TimeShiftedRevealSchedule:
     """Rational time shift used by DELTA-TTS to defer difficult positions."""
 
-    shift: float = 0.5
+    shift: float = 0.3
 
     def __post_init__(self) -> None:
         if self.shift <= 0:
@@ -41,6 +41,8 @@ class TimeShiftedRevealSchedule:
 
     def revealed_fraction(self, completed_steps: int, total_steps: int) -> float:
         progress = _validated_progress(completed_steps, total_steps)
+        if completed_steps == total_steps:
+            return 1.0
         return (self.shift * progress) / (1 + (self.shift - 1) * progress)
 
 

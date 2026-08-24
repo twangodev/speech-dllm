@@ -66,3 +66,4 @@ def test_denoiser_returns_only_clean_semantic_logits() -> None:
     assert prediction.logits[0].shape == (1, 3, 6561)
     assert native.llm.model.last_attention_mask is not None
     assert native.llm.model.last_attention_mask.shape == (1, 1, 10, 10)
+    assert torch.all(native.llm.model.last_attention_mask == 0)

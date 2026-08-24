@@ -9,7 +9,8 @@ from torch.nn.utils.rnn import pad_sequence
 from speech_dllm.backends.cosyvoice3.conditioning import CosyVoice3Conditioning
 from speech_dllm.backends.cosyvoice3.token_layout import COSYVOICE3_LAYOUT
 from speech_dllm.domain.denoising import CleanTokenDistribution, DenoisingState
-from speech_dllm.modeling.attention_layout import PrefixBidirectionalAttention
+from speech_dllm.modeling.attention_layout import BidirectionalAttention
+from speech_dllm.modeling.mask_embedding import TrainableMaskEmbedding
 
 
 class _QwenOutput(Protocol):
@@ -35,7 +36,7 @@ class _QwenEncoder(Protocol):
 
 
 class _NativeCosyVoice3LanguageModel(Protocol):
-    speech_embedding: nn.Embedding
+    speech_embedding: nn.Embedding | TrainableMaskEmbedding
     llm_decoder: nn.Linear
     llm: _QwenEncoder
     sos: int
@@ -49,11 +50,11 @@ class CosyVoice3Denoiser(nn.Module):
         self,
         native_language_model: nn.Module,
         *,
-        attention: PrefixBidirectionalAttention | None = None,
+        attention: BidirectionalAttention | None = None,
     ) -> None:
         super().__init__()
         self.native_language_model = native_language_model
-        self.attention = attention or PrefixBidirectionalAttention()
+        self.attention = attention or BidirectionalAttention()
         self.predicted_layout = COSYVOICE3_LAYOUT
         self._validate_native_model()
 
@@ -112,6 +113,8 @@ class CosyVoice3Denoiser(nn.Module):
         sequences: list[Tensor] = []
         prefix_lengths: list[int] = []
         target_lengths = valid_target_frames.sum(dim=1).to(torch.int64)
+        sos_embedding = speech_embedding(noisy_target_tokens.new_tensor([native.sos]))
+        task_embedding = speech_embedding(noisy_target_tokens.new_tensor([native.task_id]))
 
         for batch_index in range(noisy_target_tokens.shape[0]):
             instruction_length = int(conditioning.instruction_lengths[batch_index].item())
@@ -120,12 +123,12 @@ class CosyVoice3Denoiser(nn.Module):
             target_length = int(target_lengths[batch_index].item())
             prefix = torch.cat(
                 (
-                    speech_embedding.weight[native.sos].unsqueeze(0),
+                    sos_embedding,
                     text_embedding(
                         conditioning.instruction_tokens[batch_index, :instruction_length]
                     ),
                     text_embedding(conditioning.text_tokens[batch_index, :text_length]),
-                    speech_embedding.weight[native.task_id].unsqueeze(0),
+                    task_embedding,
                     speech_embedding(
                         conditioning.prompt_speech_tokens[batch_index, :prompt_length]
                     ),
@@ -179,7 +182,9 @@ class CosyVoice3Denoiser(nn.Module):
         if missing:
             raise TypeError(f"native CosyVoice language model is missing {missing}")
         speech_embedding = getattr(native, "speech_embedding", None)
-        if not isinstance(speech_embedding, nn.Embedding):
-            raise TypeError("native CosyVoice speech_embedding must be nn.Embedding")
+        if not isinstance(speech_embedding, (nn.Embedding, TrainableMaskEmbedding)):
+            raise TypeError(
+                "native CosyVoice speech_embedding must be an embedding with a trainable mask"
+            )
         if speech_embedding.num_embeddings <= COSYVOICE3_LAYOUT.codebooks[0].mask_token_id:
             raise ValueError("native speech embedding has no reserved DELTA mask-token row")

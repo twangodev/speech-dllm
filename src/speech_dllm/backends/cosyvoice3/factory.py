@@ -6,6 +6,9 @@ from typing import Any
 
 import torch
 
+from speech_dllm.backends.cosyvoice3.audio_features import (
+    whisper_log_mel_spectrogram as _log_mel_spectrogram,
+)
 from speech_dllm.backends.cosyvoice3.backend import CosyVoice3Backend
 from speech_dllm.backends.cosyvoice3.conditioning_encoder import (
     CosyVoice3ConditioningEncoder,
@@ -21,7 +24,7 @@ from speech_dllm.backends.cosyvoice3.token_layout import (
     COSYVOICE3_LAYOUT,
 )
 from speech_dllm.modeling.local_convolution import attach_local_convolution_adapters
-from speech_dllm.modeling.mask_embedding import initialize_mask_embedding_from_token_mean
+from speech_dllm.modeling.mask_embedding import TrainableMaskEmbedding
 from speech_dllm.modeling.parameter_adaptation import LoraAdaptation, freeze_parameters
 
 
@@ -60,7 +63,7 @@ def load_cosyvoice3_delta_backend(
     runtime = CosyVoice3(str(model_directory), load_trt=False, load_vllm=False, fp16=False)
     language_model = runtime.model.llm
     freeze_parameters(language_model)
-    initialize_mask_embedding_from_token_mean(
+    language_model.speech_embedding = TrainableMaskEmbedding(
         language_model.speech_embedding,
         vocabulary_size=language_model.speech_token_size,
         mask_token_id=language_model.speech_token_size + 4,
@@ -161,37 +164,3 @@ def _encode_waveforms_with_frontend(
 
     lengths = torch.tensor([tokens.numel() for tokens in encoded], dtype=torch.int64)
     return torch.nn.utils.rnn.pad_sequence(encoded, batch_first=True), lengths
-
-
-def _log_mel_spectrogram(audio: torch.Tensor, *, n_mels: int) -> torch.Tensor:
-    """Whisper-compatible 16 kHz log-mel features without its obsolete Triton pin."""
-
-    import torchaudio
-
-    if audio.ndim != 2:
-        raise ValueError("audio must preserve a [batch, samples] axis")
-    window = torch.hann_window(400, device=audio.device)
-    stft = torch.stft(
-        audio,
-        n_fft=400,
-        hop_length=160,
-        window=window,
-        return_complex=True,
-    )
-    magnitudes = stft[..., :-1].abs().square()
-    mel_filters = torchaudio.functional.melscale_fbanks(
-        n_freqs=201,
-        f_min=0,
-        f_max=8_000,
-        n_mels=n_mels,
-        sample_rate=16_000,
-        norm="slaney",
-        mel_scale="slaney",
-    ).T.to(device=audio.device, dtype=magnitudes.dtype)
-    mel_spectrogram = mel_filters @ magnitudes
-    log_spectrogram = torch.clamp(mel_spectrogram, min=1e-10).log10()
-    log_spectrogram = torch.maximum(
-        log_spectrogram,
-        log_spectrogram.amax(dim=(-2, -1), keepdim=True) - 8.0,
-    )
-    return (log_spectrogram + 4.0) / 4.0

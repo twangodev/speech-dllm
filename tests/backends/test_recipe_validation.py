@@ -33,3 +33,15 @@ def test_validator_rejects_unknown_backend(tmp_path: Path) -> None:
 
     with pytest.raises(RecipeCapabilityError, match="unregistered backend"):
         load_recipe(path, validators=(RegisteredBackendRecipeValidator(),))
+
+
+def test_delta_recipe_uses_reported_adapter_and_schedule_defaults() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/papers/delta_tts/oracle_length.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    assert resolved.recipe.model.attention == "bidirectional"
+    assert resolved.recipe.model.trainable.lora is not None
+    assert resolved.recipe.model.trainable.lora.rank == 64
+    assert resolved.recipe.sampling.schedule.shift == 0.3

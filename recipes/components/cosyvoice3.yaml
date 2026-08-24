@@ -15,12 +15,12 @@ tokens:
 
 model:
   initialization: autoregressive
-  attention: prefix_bidirectional_target
+  attention: bidirectional
   preserve_label_shift: true
   trainable:
     backbone: false
     lora:
-      rank: 32
+      rank: 64
       alpha: 128
       dropout: 0.0
       targets: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]

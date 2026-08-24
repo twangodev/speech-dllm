@@ -7,10 +7,8 @@ from torch import Tensor
 
 
 @dataclass(frozen=True)
-class PrefixBidirectionalAttention:
-    """Conditioning is causal; shifted target prediction sees the complete target span."""
-
-    preserve_autoregressive_label_shift: bool = True
+class BidirectionalAttention:
+    """Allow every valid sequence position to attend to every other valid position."""
 
     def visibility(
         self,
@@ -40,13 +38,7 @@ class PrefixBidirectionalAttention:
         key_positions = positions.view(1, 1, sequence_length)
         valid_keys = key_positions < total_lengths.view(-1, 1, 1)
         valid_queries = query_positions < total_lengths.view(-1, 1, 1)
-        causal_visibility = key_positions <= query_positions
-
-        prediction_offset = 1 if self.preserve_autoregressive_label_shift else 0
-        first_target_query = prefix_lengths.view(-1, 1, 1) - prediction_offset
-        target_prediction_query = query_positions >= first_target_query
-        visible = torch.where(target_prediction_query, valid_keys, causal_visibility & valid_keys)
-        return (visible & valid_queries).unsqueeze(1)
+        return (valid_keys & valid_queries).unsqueeze(1)
 
     def additive_mask(
         self,

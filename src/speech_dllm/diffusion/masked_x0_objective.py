@@ -41,8 +41,6 @@ class MaskedCleanTokenCrossEntropy:
     ) -> DenoisingLoss:
         self._validate_inputs(prediction, target, prediction_positions, noise_levels)
         selected_token_count = int(prediction_positions.values.sum().item())
-        if selected_token_count == 0:
-            raise ValueError("Denoising loss requires at least one selected token")
 
         example_weights = self.weighting.weights(noise_levels)
         per_codebook_losses: list[Tensor] = []
@@ -65,7 +63,8 @@ class MaskedCleanTokenCrossEntropy:
             codebook_numerators.append(weighted.masked_select(selected).sum())
 
         if self.reduction is MaskedTokenReduction.MEAN_OVER_SELECTED_TOKENS:
-            total = torch.stack(codebook_numerators).sum() / selected_token_count
+            numerator = torch.stack(codebook_numerators).sum()
+            total = numerator / selected_token_count if selected_token_count else numerator
         else:
             example_sums = torch.zeros_like(noise_levels)
             for codebook_index, logits in enumerate(prediction.logits):

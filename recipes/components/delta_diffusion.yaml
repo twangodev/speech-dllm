@@ -13,6 +13,6 @@ sampling:
   confidence: sampled_probability
   schedule:
     name: time_shifted
-    shift: 0.5
+    shift: 0.3
   transition: monotonic_commitment
   collect_traces: true

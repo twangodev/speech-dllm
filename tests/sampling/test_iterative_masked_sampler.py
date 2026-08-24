@@ -52,11 +52,32 @@ def make_fully_masked_state() -> tuple[CleanSpeechTokenLattice, DenoisingState]:
 
 
 def test_time_shifted_schedule_defers_decisions_and_finishes_at_one() -> None:
-    shifted = TimeShiftedRevealSchedule(shift=0.5)
+    shifted = TimeShiftedRevealSchedule()
     linear = LinearRevealSchedule()
 
+    assert shifted.shift == 0.3
     assert shifted.revealed_fraction(1, 4) < linear.revealed_fraction(1, 4)
     assert shifted.revealed_fraction(4, 4) == 1.0
+
+
+def test_time_shifted_sampler_uses_paper_floor_counts() -> None:
+    target, initial_state = make_fully_masked_state()
+    denoiser = TargetKnowingDenoiser(target)
+
+    result = IterativeMaskedSampler[object](
+        maximum_steps=4,
+        reveal_schedule=TimeShiftedRevealSchedule(),
+    ).sample(
+        denoiser,
+        initial_state,
+        conditioning=None,
+        generator=torch.Generator().manual_seed(4),
+        record_trace=True,
+    )
+
+    assert denoiser.unknown_counts == [4, 4, 4, 3]
+    assert result.trace is not None
+    assert [step.unknown_after.item() for step in result.trace.steps] == [4, 4, 3, 0]
 
 
 def test_sampler_monotonically_commits_and_records_complete_trace() -> None:

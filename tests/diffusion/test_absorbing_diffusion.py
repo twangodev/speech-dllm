@@ -1,6 +1,5 @@
 from fractions import Fraction
 
-import pytest
 import torch
 
 from speech_dllm.diffusion import (
@@ -65,7 +64,7 @@ def test_absorbing_corruption_preserves_fixed_positions() -> None:
     assert torch.all(state.noisy_tokens.tokens[:, 1:] == 9)
 
 
-def test_absorbing_corruption_ensures_a_training_target_for_nonzero_t() -> None:
+def test_absorbing_corruption_does_not_force_a_mask_after_bernoulli_sampling() -> None:
     problem = make_problem()
     state = AbsorbingMaskCorruption().corrupt(
         problem,
@@ -73,7 +72,7 @@ def test_absorbing_corruption_ensures_a_training_target_for_nonzero_t() -> None:
         generator=torch.Generator().manual_seed(5),
     )
 
-    assert state.noisy_tokens.unknown_position_mask.count().tolist() == [1, 1]
+    assert state.noisy_tokens.unknown_position_mask.count().tolist() == [0, 0]
 
 
 def test_inverse_noise_weighting_is_clamped_at_zero() -> None:
@@ -106,19 +105,24 @@ def test_masked_x0_loss_ignores_fixed_positions() -> None:
     assert loss.loss.item() < 1.0e-6
 
 
-def test_masked_x0_loss_rejects_an_empty_selection() -> None:
+def test_masked_x0_loss_returns_a_differentiable_zero_for_an_empty_selection() -> None:
     problem = make_problem()
+    logits = torch.zeros(2, 3, 4, requires_grad=True)
     prediction = CleanTokenDistribution(
-        (torch.zeros(2, 3, 4),),
+        (logits,),
         problem.clean_tokens.layout,
     )
-    with pytest.raises(ValueError, match="at least one"):
-        MaskedCleanTokenCrossEntropy().compute_loss(
-            prediction,
-            problem.clean_tokens,
-            TokenPositionMask(torch.zeros_like(problem.corruptible_positions.values)),
-            torch.ones(2),
-        )
+    loss = MaskedCleanTokenCrossEntropy().compute_loss(
+        prediction,
+        problem.clean_tokens,
+        TokenPositionMask(torch.zeros_like(problem.corruptible_positions.values)),
+        torch.ones(2),
+    )
+
+    assert loss.selected_token_count == 0
+    assert loss.loss.item() == 0
+    loss.loss.backward()
+    assert logits.grad is not None and not logits.grad.any()
 
 
 def test_masked_x0_loss_does_not_interpret_padding_as_a_class_id() -> None:

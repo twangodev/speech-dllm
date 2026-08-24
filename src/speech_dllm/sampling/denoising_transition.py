@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import ceil
+from math import floor
 from typing import Protocol
 
 import torch
@@ -63,7 +63,7 @@ class HighestConfidenceTokenTransition:
 
         for batch_index in range(unknown.shape[0]):
             original_count = int(initial_unknown_counts[batch_index].item())
-            target_committed = ceil(original_count * revealed_fraction)
+            target_committed = floor(original_count * revealed_fraction)
             required = target_committed - int(already_committed[batch_index].item())
             required = min(max(required, 0), int(current_unknown_counts[batch_index].item()))
             if required == 0:
