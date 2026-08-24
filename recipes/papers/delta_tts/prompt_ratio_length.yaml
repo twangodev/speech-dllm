@@ -1,0 +1,21 @@
+extends: oracle_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-prompt-ratio-length
+  seed: 42
+  description: DELTA-style CosyVoice3 adaptation with prompt/text-ratio target length
+  tags: [paper-reproduction, delta-tts, practical-length]
+
+length:
+  policy: prompt_text_ratio
+  parameters:
+    alphanumeric_weight: 1.0
+    punctuation_weight: 0.5
+    whitespace_weight: 0.25
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: exact-method
+    declared_deviations:
+      - Character weights are explicit framework parameters because the paper does not fully specify them.

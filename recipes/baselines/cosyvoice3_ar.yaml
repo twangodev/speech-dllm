@@ -1,0 +1,40 @@
+extends:
+  - ../components/cosyvoice3.yaml
+  - ../components/libritts_585h.yaml
+  - ../components/rtx_pro_6000_blackwell.yaml
+  - ../components/seedtts_evaluation.yaml
+
+schema_version: 1
+experiment:
+  name: cosyvoice3-frozen-ar
+  seed: 42
+  description: Pinned upstream autoregressive reference
+  tags: [baseline, autoregressive]
+
+model:
+  attention: causal
+  preserve_label_shift: true
+  trainable:
+    backbone: false
+    lora: null
+    local_convolution: null
+
+diffusion:
+  process: identity
+  timestep_distribution: none
+  objective: autoregressive_cross_entropy
+  weighting: uniform
+
+length:
+  policy: autoregressive_eos
+
+sampling:
+  steps: 1
+  proposal:
+    name: nucleus
+    top_p: 0.8
+  confidence: sampled_probability
+  schedule:
+    name: all
+  transition: autoregressive
+  collect_traces: true

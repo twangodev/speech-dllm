@@ -1,0 +1,13 @@
+optimization:
+  engine: accelerate
+  precision: bf16
+  optimizer: adamw
+  learning_rate: 0.0001
+  warmup_steps: 2000
+  effective_batch_size: 16
+  gradient_checkpointing: true
+  parameters:
+    device: cuda
+    tf32: true
+    maximum_vram_fraction: 0.85
+    batch_calibration: length_bucketed

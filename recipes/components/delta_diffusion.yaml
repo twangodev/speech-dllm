@@ -1,0 +1,18 @@
+diffusion:
+  process: absorbing_mask
+  timestep_distribution: uniform
+  objective: masked_x0_cross_entropy
+  weighting: inverse_t
+
+sampling:
+  steps: 16
+  proposal:
+    name: nucleus
+    top_p: 0.8
+    temperature: 1.0
+  confidence: sampled_probability
+  schedule:
+    name: time_shifted
+    shift: 0.5
+  transition: monotonic_commitment
+  collect_traces: true

@@ -1,0 +1,51 @@
+"""Validated corpora, deterministic prompting, and immutable token caches."""
+
+from speech_dllm.data.dataset_validation import (
+    AudioValidationOptions,
+    validate_audio_assets,
+)
+from speech_dllm.data.prompt_pairing import (
+    DeterministicPromptPairer,
+    PromptPair,
+    PromptPairingError,
+)
+from speech_dllm.data.speech_manifest import (
+    CorpusManifest,
+    ManifestRecord,
+    ManifestValidationError,
+    ValidationIssue,
+    read_manifest_parquet,
+    write_manifest_parquet,
+)
+from speech_dllm.data.speech_token_cache import (
+    CachedTokenSequence,
+    CodebookFingerprint,
+    SpeechTokenLayoutFingerprint,
+    TokenCacheEntry,
+    TokenCacheFingerprint,
+    TokenCacheIntegrityError,
+    TokenCacheReader,
+    TokenCacheWriter,
+)
+
+__all__ = [
+    "AudioValidationOptions",
+    "CachedTokenSequence",
+    "CodebookFingerprint",
+    "CorpusManifest",
+    "DeterministicPromptPairer",
+    "ManifestRecord",
+    "ManifestValidationError",
+    "PromptPair",
+    "PromptPairingError",
+    "SpeechTokenLayoutFingerprint",
+    "TokenCacheEntry",
+    "TokenCacheFingerprint",
+    "TokenCacheIntegrityError",
+    "TokenCacheReader",
+    "TokenCacheWriter",
+    "ValidationIssue",
+    "read_manifest_parquet",
+    "validate_audio_assets",
+    "write_manifest_parquet",
+]

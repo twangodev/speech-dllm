@@ -1,0 +1,33 @@
+extends:
+  - ../delta_tts/oracle_length.yaml
+
+experiment:
+  name: llada-tts-cosyvoice3-controlled
+  seed: 42
+  description: Controlled LLaDA method comparison on the DELTA LibriTTS stack
+  tags: [controlled-comparison, llada-tts]
+
+model:
+  trainable:
+    backbone: true
+    lora: null
+    local_convolution: null
+
+sampling:
+  steps: 64
+  proposal:
+    name: nucleus
+    top_p: 0.8
+  confidence: probability_margin
+  schedule:
+    name: linear
+    shift: null
+  transition: monotonic_commitment
+  collect_traces: true
+
+extensions:
+  reproduction:
+    paper: LLaDA-TTS
+    classification: controlled-method
+    declared_deviations:
+      - Uses the DELTA LibriTTS corpus rather than the paper's ambiguous reported scale.

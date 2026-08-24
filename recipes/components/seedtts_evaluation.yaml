@@ -1,0 +1,10 @@
+evaluation:
+  suites: [seedtts-en, libritts-test-clean]
+  metrics:
+    - wer
+    - speaker_similarity
+    - length_error
+    - token_rtf
+    - end_to_end_rtf
+    - peak_vram
+  sample_count: 128

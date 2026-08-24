@@ -1,0 +1,61 @@
+"""Typed experiment recipes, validation hooks, and reproducibility records."""
+
+from speech_dllm.experiments.experiment_recipe import (
+    BackendRecipe,
+    DataRecipe,
+    DiffusionRecipe,
+    EvaluationRecipe,
+    ExperimentIdentity,
+    ExperimentRecipe,
+    LengthRecipe,
+    ModelRecipe,
+    OptimizationRecipe,
+    SamplingRecipe,
+    TokenRecipe,
+)
+from speech_dllm.experiments.provenance import (
+    ArtifactIdentity,
+    GitState,
+    ProvenanceRecord,
+    RunDirectory,
+    RunRecord,
+    RunRecordWriter,
+    UpstreamState,
+    capture_git_state,
+    write_provenance,
+)
+from speech_dllm.experiments.recipe_loading import (
+    CapabilityValidator,
+    RecipeCapabilityError,
+    RecipeValidationIssue,
+    ResolvedRecipe,
+    load_recipe,
+)
+
+__all__ = [
+    "ArtifactIdentity",
+    "BackendRecipe",
+    "CapabilityValidator",
+    "DataRecipe",
+    "DiffusionRecipe",
+    "EvaluationRecipe",
+    "ExperimentIdentity",
+    "ExperimentRecipe",
+    "GitState",
+    "LengthRecipe",
+    "ModelRecipe",
+    "OptimizationRecipe",
+    "ProvenanceRecord",
+    "RecipeCapabilityError",
+    "RecipeValidationIssue",
+    "ResolvedRecipe",
+    "RunDirectory",
+    "RunRecord",
+    "RunRecordWriter",
+    "SamplingRecipe",
+    "TokenRecipe",
+    "UpstreamState",
+    "capture_git_state",
+    "load_recipe",
+    "write_provenance",
+]

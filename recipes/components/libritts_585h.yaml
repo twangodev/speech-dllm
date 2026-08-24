@@ -1,0 +1,7 @@
+data:
+  name: libritts-585h
+  manifest: /home/jding/speech-dllm-data/manifests/libritts.parquet
+  train_splits: [train-clean-100, train-clean-360, train-other-500]
+  validation_splits: [dev-clean, dev-other]
+  token_cache_root: /home/jding/speech-dllm-data/token-cache
+  prompt_policy: same_speaker_different_utterance

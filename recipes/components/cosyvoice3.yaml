@@ -1,0 +1,30 @@
+backend:
+  name: cosyvoice3
+  checkpoint: FunAudioLLM/Fun-CosyVoice3-0.5B
+  upstream_revision: 074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
+  freeze_tokenizer: true
+  freeze_renderer: true
+  parameters:
+    frame_rate_hz: 25
+    vocabulary_size: 6561
+    mask_token_id: 6565
+
+tokens:
+  streams: [semantic]
+  mask_token_initialization: embedding_mean
+
+model:
+  initialization: autoregressive
+  attention: prefix_bidirectional_target
+  preserve_label_shift: true
+  trainable:
+    backbone: false
+    lora:
+      rank: 32
+      alpha: 128
+      dropout: 0.0
+      targets: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+    local_convolution:
+      enabled: true
+      kernel_size: 31
+      dropout: 0.1

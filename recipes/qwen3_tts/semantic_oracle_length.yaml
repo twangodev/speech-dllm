@@ -1,0 +1,67 @@
+schema_version: 1
+experiment:
+  name: qwen3-tts-semantic-oracle-length
+  seed: 42
+  description: Planned Qwen3-TTS codebook-zero diffusion with frozen residual completion
+  tags: [qwen3-tts, semantic-only, planned]
+
+backend:
+  name: qwen3_tts
+  checkpoint: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+  freeze_tokenizer: true
+  freeze_renderer: true
+  parameters:
+    codebook_count: 16
+    generated_codebooks: [0]
+
+data:
+  name: libritts-585h
+  manifest: /home/jding/speech-dllm-data/manifests/libritts.parquet
+  prompt_policy: same_speaker_different_utterance
+
+tokens:
+  streams: [semantic]
+  mask_token_initialization: embedding_mean
+
+model:
+  initialization: autoregressive
+  attention: prefix_bidirectional_target
+  preserve_label_shift: true
+  trainable:
+    backbone: false
+    lora:
+      rank: 32
+      alpha: 128
+      targets: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+diffusion:
+  process: absorbing_mask
+  timestep_distribution: uniform
+  objective: masked_x0_cross_entropy
+  weighting: inverse_t
+
+length:
+  policy: oracle
+
+sampling:
+  steps: 16
+  proposal:
+    name: nucleus
+    top_p: 0.8
+  confidence: sampled_probability
+  schedule:
+    name: time_shifted
+    shift: 0.5
+  transition: monotonic_commitment
+
+optimization:
+  engine: accelerate
+  precision: bf16
+  optimizer: adamw
+  learning_rate: 0.0001
+  effective_batch_size: 16
+  gradient_checkpointing: true
+
+evaluation:
+  suites: [seedtts-en]
+  metrics: [wer, speaker_similarity, end_to_end_rtf]

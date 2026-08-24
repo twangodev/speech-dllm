@@ -1,0 +1,22 @@
+extends:
+  - ../../components/cosyvoice3.yaml
+  - ../../components/delta_diffusion.yaml
+  - ../../components/libritts_585h.yaml
+  - ../../components/rtx_pro_6000_blackwell.yaml
+  - ../../components/seedtts_evaluation.yaml
+
+schema_version: 1
+experiment:
+  name: delta-cosyvoice3-oracle-length
+  seed: 42
+  description: DELTA-style CosyVoice3 adaptation with reference target lengths
+  tags: [paper-reproduction, delta-tts, oracle-length]
+
+length:
+  policy: oracle
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: exact-method
+    declared_deviations: []

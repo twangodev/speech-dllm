@@ -1,0 +1,72 @@
+schema_version: 1
+experiment:
+  name: synthetic-masked-denoising
+  seed: 7
+  description: Backend-independent grammar overfit and sampler qualification
+  tags: [sanity, cpu]
+
+backend:
+  name: synthetic
+  freeze_tokenizer: true
+  freeze_renderer: true
+
+data:
+  name: synthetic-token-grammar
+  prompt_policy: none
+  parameters:
+    examples: 128
+    sequence_length: 24
+
+tokens:
+  streams: [semantic]
+  mask_token_initialization: random_normal
+  parameters:
+    vocabulary_size: 32
+    frame_rate_hz: 25
+
+model:
+  initialization: scratch
+  attention: bidirectional
+  preserve_label_shift: false
+  trainable:
+    backbone: true
+  parameters:
+    hidden_size: 64
+    layer_count: 2
+    attention_head_count: 4
+    feed_forward_multiplier: 4
+    dropout: 0.0
+
+diffusion:
+  process: absorbing_mask
+  timestep_distribution: uniform
+  objective: masked_x0_cross_entropy
+  weighting: inverse_t
+
+length:
+  policy: oracle
+
+sampling:
+  steps: 8
+  proposal:
+    name: categorical
+  confidence: sampled_probability
+  schedule:
+    name: linear
+  transition: monotonic_commitment
+  collect_traces: true
+
+optimization:
+  engine: single_process
+  precision: fp32
+  optimizer: adamw
+  learning_rate: 0.001
+  warmup_steps: 0
+  effective_batch_size: 16
+  gradient_checkpointing: false
+  max_steps: 2000
+
+evaluation:
+  suites: [synthetic-reconstruction]
+  metrics: [masked_token_accuracy, reconstruction_accuracy]
+  sample_count: 128
