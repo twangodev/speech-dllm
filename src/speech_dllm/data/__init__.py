@@ -28,6 +28,7 @@ from speech_dllm.data.speech_token_cache import (
     TokenCacheReader,
     TokenCacheWriter,
 )
+from speech_dllm.data.token_extraction_workspace import TokenExtractionWorkspace
 
 __all__ = [
     "AudioValidationOptions",
@@ -46,6 +47,7 @@ __all__ = [
     "TokenCacheIntegrityError",
     "TokenCacheReader",
     "TokenCacheWriter",
+    "TokenExtractionWorkspace",
     "ValidationIssue",
     "read_manifest_parquet",
     "validate_audio_assets",

@@ -5,8 +5,20 @@ from speech_dllm.backends.cosyvoice3.conditioning import (
     CosyVoice3Conditioning,
     CosyVoice3RenderConditioning,
 )
+from speech_dllm.backends.cosyvoice3.model_snapshot import (
+    CosyVoice3ModelSnapshot,
+    parse_hugging_face_checkpoint,
+)
 from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
 from speech_dllm.backends.cosyvoice3.speech_denoiser import CosyVoice3Denoiser
+from speech_dllm.backends.cosyvoice3.token_cache_preparation import (
+    TOKENIZER_FILENAME,
+    CosyVoice3BatchSpeechTokenizer,
+    CosyVoice3TokenCachePreparer,
+    TokenCachePreparationProgress,
+    TokenCachePreparationResult,
+    cosyvoice3_token_cache_fingerprint,
+)
 from speech_dllm.backends.cosyvoice3.token_layout import COSYVOICE3_LAYOUT
 from speech_dllm.backends.cosyvoice3.training_runner import (
     CosyVoice3TrainingResult,
@@ -15,11 +27,19 @@ from speech_dllm.backends.cosyvoice3.training_runner import (
 
 __all__ = [
     "COSYVOICE3_LAYOUT",
+    "TOKENIZER_FILENAME",
     "CosyVoice3Backend",
+    "CosyVoice3BatchSpeechTokenizer",
     "CosyVoice3Conditioning",
     "CosyVoice3Denoiser",
+    "CosyVoice3ModelSnapshot",
     "CosyVoice3RenderConditioning",
+    "CosyVoice3TokenCachePreparer",
     "CosyVoice3TrainingResult",
     "CosyVoiceSourceCheckout",
+    "TokenCachePreparationProgress",
+    "TokenCachePreparationResult",
+    "cosyvoice3_token_cache_fingerprint",
+    "parse_hugging_face_checkpoint",
     "run_cosyvoice3_training",
 ]

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
@@ -269,7 +270,10 @@ class TokenCacheReader:
         *,
         expected_fingerprint: TokenCacheFingerprint | None = None,
         verify_checksums: bool = True,
+        maximum_cached_shard_bytes: int = 1024**3,
     ) -> None:
+        if maximum_cached_shard_bytes <= 0:
+            raise ValueError("maximum_cached_shard_bytes must be positive")
         self.cache_path = Path(cache_path)
         try:
             fingerprint_payload = json.loads(
@@ -305,6 +309,9 @@ class TokenCacheReader:
         if len({record.utterance_id for record in index_records}) != len(index_records):
             raise TokenCacheIntegrityError("Token cache index contains duplicate utterance IDs")
         self._index = {record.utterance_id: record for record in index_records}
+        self._maximum_cached_shard_bytes = maximum_cached_shard_bytes
+        self._cached_shard_bytes = 0
+        self._cached_shards: OrderedDict[str, IntegerTokenArray] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._index)
@@ -328,7 +335,7 @@ class TokenCacheReader:
         except KeyError as error:
             raise KeyError(f"Utterance not found in token cache: {utterance_id}") from error
 
-        flat_tokens = _load_safetensors(self.cache_path / record.shard)
+        flat_tokens = self._load_shard(record.shard)
         end = record.offset + record.token_count
         if end > flat_tokens.size:
             raise TokenCacheIntegrityError(
@@ -357,6 +364,25 @@ class TokenCacheReader:
     def __iter__(self) -> Iterator[CachedTokenSequence]:
         for utterance_id in self.utterance_ids():
             yield self.get(utterance_id)
+
+    def _load_shard(self, shard_name: str) -> IntegerTokenArray:
+        cached = self._cached_shards.pop(shard_name, None)
+        if cached is not None:
+            self._cached_shards[shard_name] = cached
+            return cached
+
+        loaded = _load_safetensors(self.cache_path / shard_name)
+        if loaded.nbytes > self._maximum_cached_shard_bytes:
+            return loaded
+        while (
+            self._cached_shards
+            and self._cached_shard_bytes + loaded.nbytes > self._maximum_cached_shard_bytes
+        ):
+            _, evicted = self._cached_shards.popitem(last=False)
+            self._cached_shard_bytes -= evicted.nbytes
+        self._cached_shards[shard_name] = loaded
+        self._cached_shard_bytes += loaded.nbytes
+        return loaded
 
 
 def _require_exact_coverage(actual: set[str], expected: frozenset[str]) -> None:

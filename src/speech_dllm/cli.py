@@ -11,10 +11,26 @@ from rich.syntax import Syntax
 from rich.table import Table
 
 from speech_dllm import __version__
-from speech_dllm.backends.cosyvoice3 import run_cosyvoice3_training
+from speech_dllm.backends.cosyvoice3 import (
+    TOKENIZER_FILENAME,
+    CosyVoice3BatchSpeechTokenizer,
+    CosyVoice3ModelSnapshot,
+    CosyVoice3TokenCachePreparer,
+    CosyVoiceSourceCheckout,
+    TokenCachePreparationProgress,
+    cosyvoice3_token_cache_fingerprint,
+    parse_hugging_face_checkpoint,
+    run_cosyvoice3_training,
+)
 from speech_dllm.backends.recipe_validation import RegisteredBackendRecipeValidator
 from speech_dllm.backends.synthetic import run_synthetic_experiment
-from speech_dllm.data.speech_manifest import CorpusManifest
+from speech_dllm.data.corpora import (
+    LIBRITTS_TRAINING_SPLITS,
+    LIBRITTS_VALIDATION_SPLITS,
+    LibriTtsAudioLocator,
+    LibriTtsCorpus,
+)
+from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parquet
 from speech_dllm.experiments.recipe_loading import load_recipe
 from speech_dllm.runtime import (
     DiskSpaceCheck,
@@ -34,12 +50,19 @@ app = typer.Typer(
 )
 recipe_app = typer.Typer(help="Resolve and inspect typed experiment recipes.")
 manifest_app = typer.Typer(help="Validate canonical speech-corpus manifests.")
+token_cache_app = typer.Typer(help="Prepare and inspect immutable speech-token caches.")
 app.add_typer(recipe_app, name="recipe")
 app.add_typer(manifest_app, name="manifest")
+app.add_typer(token_cache_app, name="token-cache")
 
 console = Console()
 DEFAULT_DATA_ROOT = Path("/home/jding/speech-dllm-data")
 DEFAULT_COSYVOICE_ROOT = DEFAULT_DATA_ROOT / "upstreams" / "CosyVoice"
+DEFAULT_COSYVOICE_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "Fun-CosyVoice3-0.5B-2512"
+DEFAULT_LIBRITTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "libritts" / "LibriTTS"
+DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
+DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
+DEFAULT_TOKEN_WORKSPACE_ROOT = DEFAULT_DATA_ROOT / "staging" / "token-extraction"
 COSYVOICE_REVISION = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
 
 
@@ -123,6 +146,136 @@ def validate_manifest(
     console.print_json(json.dumps(summary))
 
 
+@manifest_app.command("build-libritts")
+def build_libritts_manifest(
+    corpus_root: Annotated[
+        Path,
+        typer.Option(help="Extracted official LibriTTS/ directory."),
+    ] = DEFAULT_LIBRITTS_ROOT,
+    output: Annotated[
+        Path,
+        typer.Option(help="Canonical Parquet manifest to create atomically."),
+    ] = DEFAULT_LIBRITTS_MANIFEST,
+    splits: Annotated[
+        list[str] | None,
+        typer.Option("--split", help="Split to include; repeat for multiple splits."),
+    ] = None,
+) -> None:
+    """Build a portable content-addressed manifest from extracted LibriTTS."""
+
+    selected_splits = tuple(splits or (*LIBRITTS_TRAINING_SPLITS, *LIBRITTS_VALIDATION_SPLITS))
+    manifest = LibriTtsCorpus(corpus_root).build_manifest(selected_splits)
+    write_manifest_parquet(manifest, output)
+    console.print_json(
+        json.dumps(
+            {
+                "path": str(output.resolve()),
+                "records": len(manifest),
+                "sha256": manifest.digest,
+                "splits": selected_splits,
+            }
+        )
+    )
+
+
+@token_cache_app.command("prepare-cosyvoice3")
+def prepare_cosyvoice3_token_cache(
+    recipe_path: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, readable=True, help="CosyVoice recipe."),
+    ],
+    corpus_root: Annotated[
+        Path,
+        typer.Option(help="Extracted official LibriTTS/ directory."),
+    ] = DEFAULT_LIBRITTS_ROOT,
+    source_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned CosyVoice source checkout."),
+    ] = DEFAULT_COSYVOICE_ROOT,
+    model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local CosyVoice3 snapshot."),
+    ] = DEFAULT_COSYVOICE_MODEL_ROOT,
+    workspace_root: Annotated[
+        Path,
+        typer.Option(help="Durable resumable token-extraction staging root."),
+    ] = DEFAULT_TOKEN_WORKSPACE_ROOT,
+    batch_size: Annotated[int, typer.Option(min=1, help="ONNX tokenizer batch size.")] = 32,
+    feature_workers: Annotated[
+        int,
+        typer.Option(min=1, help="Parallel CPU audio/feature workers."),
+    ] = 8,
+    device_id: Annotated[int, typer.Option(min=0, help="CUDA device used by ONNX Runtime.")] = 0,
+    max_utterances: Annotated[
+        int | None,
+        typer.Option(min=1, help="Stop after this many new entries for a resumable smoke run."),
+    ] = None,
+) -> None:
+    """Resume extraction and publish the exact cache selected by a recipe."""
+
+    resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
+    recipe = resolved.recipe
+    if recipe.backend.name != "cosyvoice3":
+        raise typer.BadParameter("token preparation requires backend.name='cosyvoice3'")
+    if recipe.data.manifest is None or recipe.data.token_cache_root is None:
+        raise typer.BadParameter("recipe must define data.manifest and data.token_cache_root")
+    if recipe.backend.upstream_revision is None:
+        raise typer.BadParameter("recipe must pin backend.upstream_revision")
+    if recipe.backend.checkpoint is None:
+        raise typer.BadParameter("recipe must pin backend.checkpoint")
+    CosyVoiceSourceCheckout(source_directory, recipe.backend.upstream_revision).qualify()
+    _, checkpoint_revision = parse_hugging_face_checkpoint(recipe.backend.checkpoint)
+    CosyVoice3ModelSnapshot(model_directory, checkpoint_revision).qualify()
+    manifest = CorpusManifest.from_parquet(recipe.data.manifest)
+    tokenizer_checkpoint = model_directory / TOKENIZER_FILENAME
+    fingerprint = cosyvoice3_token_cache_fingerprint(
+        manifest,
+        tokenizer_checkpoint=tokenizer_checkpoint,
+        backend_revision=recipe.backend.upstream_revision,
+    )
+    last_report = -1
+
+    def report(progress: TokenCachePreparationProgress) -> None:
+        nonlocal last_report
+        if progress.completed == progress.total or progress.completed - last_report >= 1000:
+            console.print(
+                f"tokenized {progress.completed}/{progress.total} ({progress.remaining} remaining)"
+            )
+            last_report = progress.completed
+
+    result = CosyVoice3TokenCachePreparer(
+        manifest=manifest,
+        audio_locator=LibriTtsAudioLocator(corpus_root),
+        extractor=CosyVoice3BatchSpeechTokenizer(
+            tokenizer_checkpoint,
+            device_id=device_id,
+            feature_workers=feature_workers,
+        ),
+        fingerprint=fingerprint,
+        cache_root=recipe.data.token_cache_root,
+        workspace_root=workspace_root,
+        batch_size=batch_size,
+        progress=report,
+    ).prepare(max_utterances=max_utterances)
+    console.print_json(
+        json.dumps(
+            {
+                "ready": result.ready,
+                "completed": result.completed,
+                "total": result.total,
+                "extracted_this_run": result.extracted_this_run,
+                "fingerprint_sha256": result.fingerprint.digest,
+                "cache_directory": (
+                    str(result.cache_directory.resolve())
+                    if result.cache_directory is not None
+                    else None
+                ),
+                "workspace": str(result.workspace_path.resolve()),
+            }
+        )
+    )
+
+
 @app.command()
 def train(
     recipe_path: Annotated[
@@ -146,9 +299,9 @@ def train(
         typer.Option(help="Pinned CosyVoice source checkout."),
     ] = DEFAULT_COSYVOICE_ROOT,
     model_directory: Annotated[
-        Path | None,
+        Path,
         typer.Option(help="Local pinned upstream model directory."),
-    ] = None,
+    ] = DEFAULT_COSYVOICE_MODEL_ROOT,
     token_cache_directory: Annotated[
         Path | None,
         typer.Option(help="Exact immutable token-cache directory, not its catalog root."),
@@ -179,11 +332,23 @@ def train(
         return
 
     if resolved.recipe.backend.name == "cosyvoice3":
-        if model_directory is None or token_cache_directory is None:
-            raise typer.BadParameter(
-                "CosyVoice training requires --model-directory and --token-cache-directory",
-                param_hint="recipe_path",
+        if token_cache_directory is None:
+            recipe = resolved.recipe
+            if (
+                recipe.data.manifest is None
+                or recipe.data.token_cache_root is None
+                or recipe.backend.upstream_revision is None
+            ):
+                raise typer.BadParameter(
+                    "CosyVoice recipe must define manifest, token_cache_root, and upstream_revision"
+                )
+            manifest = CorpusManifest.from_parquet(recipe.data.manifest)
+            fingerprint = cosyvoice3_token_cache_fingerprint(
+                manifest,
+                tokenizer_checkpoint=model_directory / TOKENIZER_FILENAME,
+                backend_revision=recipe.backend.upstream_revision,
             )
+            token_cache_directory = Path(recipe.data.token_cache_root) / fingerprint.digest
         result = run_cosyvoice3_training(
             resolved,
             run_directory=selected_run_directory,

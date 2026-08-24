@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from speech_dllm.data import speech_token_cache
 from speech_dllm.data.speech_token_cache import (
     CodebookFingerprint,
     SpeechTokenLayoutFingerprint,
@@ -90,3 +91,30 @@ def test_cache_publication_rejects_partial_manifest_coverage(tmp_path) -> None:
 
     with pytest.raises(TokenCacheIntegrityError, match="coverage mismatch"):
         writer.publish((TokenCacheEntry("utterance-a", np.array([[1]], dtype=np.int64)),))
+
+
+def test_reader_reuses_loaded_shards_across_utterances(tmp_path, monkeypatch) -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("pyarrow")
+    pytest.importorskip("safetensors")
+    cache_path = TokenCacheWriter(tmp_path, _fingerprint()).publish(
+        (
+            TokenCacheEntry("utterance-a", np.array([[1]], dtype=np.int64)),
+            TokenCacheEntry("utterance-b", np.array([[2]], dtype=np.int64)),
+        )
+    )
+    original_loader = speech_token_cache._load_safetensors
+    loaded_paths = []
+
+    def counting_loader(path):
+        loaded_paths.append(path)
+        return original_loader(path)
+
+    monkeypatch.setattr(speech_token_cache, "_load_safetensors", counting_loader)
+    reader = TokenCacheReader(cache_path)
+
+    reader.get("utterance-a")
+    reader.get("utterance-b")
+    reader.get("utterance-a")
+
+    assert len(loaded_paths) == 1
