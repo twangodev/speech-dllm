@@ -142,14 +142,13 @@ def _encode_waveforms_with_frontend(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     import numpy as np
     import torchaudio
-    import whisper
 
     encoded: list[torch.Tensor] = []
     for waveform, length in zip(waveforms, waveform_lengths.tolist(), strict=True):
         unpadded = waveform[:length].detach().cpu().unsqueeze(0)
         if sample_rate_hz != 16_000:
             unpadded = torchaudio.functional.resample(unpadded, sample_rate_hz, 16_000)
-        features = whisper.log_mel_spectrogram(unpadded, n_mels=128)
+        features = _log_mel_spectrogram(unpadded, n_mels=128)
         session = frontend.speech_tokenizer_session
         result = session.run(
             None,
@@ -162,3 +161,37 @@ def _encode_waveforms_with_frontend(
 
     lengths = torch.tensor([tokens.numel() for tokens in encoded], dtype=torch.int64)
     return torch.nn.utils.rnn.pad_sequence(encoded, batch_first=True), lengths
+
+
+def _log_mel_spectrogram(audio: torch.Tensor, *, n_mels: int) -> torch.Tensor:
+    """Whisper-compatible 16 kHz log-mel features without its obsolete Triton pin."""
+
+    import torchaudio
+
+    if audio.ndim != 2:
+        raise ValueError("audio must preserve a [batch, samples] axis")
+    window = torch.hann_window(400, device=audio.device)
+    stft = torch.stft(
+        audio,
+        n_fft=400,
+        hop_length=160,
+        window=window,
+        return_complex=True,
+    )
+    magnitudes = stft[..., :-1].abs().square()
+    mel_filters = torchaudio.functional.melscale_fbanks(
+        n_freqs=201,
+        f_min=0,
+        f_max=8_000,
+        n_mels=n_mels,
+        sample_rate=16_000,
+        norm="slaney",
+        mel_scale="slaney",
+    ).T.to(device=audio.device, dtype=magnitudes.dtype)
+    mel_spectrogram = mel_filters @ magnitudes
+    log_spectrogram = torch.clamp(mel_spectrogram, min=1e-10).log10()
+    log_spectrogram = torch.maximum(
+        log_spectrogram,
+        log_spectrogram.amax(dim=(-2, -1), keepdim=True) - 8.0,
+    )
+    return (log_spectrogram + 4.0) / 4.0

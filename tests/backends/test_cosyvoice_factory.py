@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -8,10 +7,12 @@ import numpy as np
 import torch
 from torch import nn
 
+from speech_dllm.backends.cosyvoice3 import factory as factory_module
 from speech_dllm.backends.cosyvoice3.factory import (
     DeltaAdaptationPlan,
     _apply_delta_adaptation,
     _encode_waveforms_with_frontend,
+    _log_mel_spectrogram,
 )
 from speech_dllm.modeling.local_convolution import TransformerLayerWithLocalConvolution
 from speech_dllm.modeling.parameter_adaptation import LoraAdaptation
@@ -42,7 +43,7 @@ def test_local_convolution_is_attached_after_peft_freezes_existing_parameters() 
     assert all(parameter.requires_grad for parameter in wrapped.local_convolution.parameters())
 
 
-def test_waveform_encoder_preserves_a_batch_axis_for_whisper(
+def test_waveform_encoder_preserves_a_batch_axis_for_log_mel_features(
     monkeypatch: Any,
 ) -> None:
     observed: dict[str, tuple[int, ...]] = {}
@@ -51,11 +52,7 @@ def test_waveform_encoder_preserves_a_batch_axis_for_whisper(
         observed["waveform"] = tuple(waveform.shape)
         return torch.zeros(1, n_mels, 10)
 
-    monkeypatch.setitem(
-        sys.modules,
-        "whisper",
-        SimpleNamespace(log_mel_spectrogram=log_mel_spectrogram),
-    )
+    monkeypatch.setattr(factory_module, "_log_mel_spectrogram", log_mel_spectrogram)
 
     class Session:
         @staticmethod
@@ -80,3 +77,10 @@ def test_waveform_encoder_preserves_a_batch_axis_for_whisper(
     assert observed["waveform"] == (1, 64)
     assert tokens.tolist() == [[1, 2, 3]]
     assert lengths.tolist() == [3]
+
+
+def test_local_whisper_compatible_log_mel_has_expected_rank() -> None:
+    features = _log_mel_spectrogram(torch.randn(1, 16_000), n_mels=128)
+
+    assert features.shape == (1, 128, 100)
+    assert bool(torch.isfinite(features).all())
