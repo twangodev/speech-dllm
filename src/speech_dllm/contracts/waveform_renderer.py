@@ -6,7 +6,7 @@ from typing import Protocol, TypeVar
 
 from torch import Tensor
 
-from speech_dllm.domain.speech_token_lattice import CleanSpeechTokenLattice
+from speech_dllm.domain.token_generation_stages import CodecCompleteSpeechTokenLattice
 
 ConditioningT = TypeVar("ConditioningT", contravariant=True)
 
@@ -16,7 +16,7 @@ class WaveformRenderer(Protocol[ConditioningT]):
 
     def render(
         self,
-        tokens: CleanSpeechTokenLattice,
+        tokens: CodecCompleteSpeechTokenLattice,
         conditioning: ConditioningT,
     ) -> tuple[Tensor, Tensor]:
         """Return padded waveforms and their unpadded sample counts."""

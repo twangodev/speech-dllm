@@ -8,6 +8,7 @@ from speech_dllm.contracts.speech_codec import SpeechCodec
 from speech_dllm.contracts.speech_denoiser import SpeechDenoiser
 from speech_dllm.contracts.target_length_estimator import TargetLengthEstimator
 from speech_dllm.contracts.token_lattice_completer import TokenLatticeCompleter
+from speech_dllm.contracts.token_lattice_projector import TokenLatticeProjector
 from speech_dllm.contracts.waveform_renderer import WaveformRenderer
 
 __all__ = [
@@ -19,5 +20,6 @@ __all__ = [
     "SpeechDenoiser",
     "TargetLengthEstimator",
     "TokenLatticeCompleter",
+    "TokenLatticeProjector",
     "WaveformRenderer",
 ]

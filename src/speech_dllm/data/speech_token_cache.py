@@ -135,12 +135,16 @@ class TokenCacheWriter:
         cache_root: str | Path,
         fingerprint: TokenCacheFingerprint,
         *,
+        expected_utterance_ids: Iterable[str] | None = None,
         max_tokens_per_shard: int = 16_000_000,
     ) -> None:
         if max_tokens_per_shard <= 0:
             raise ValueError("max_tokens_per_shard must be positive")
         self.cache_root = Path(cache_root)
         self.fingerprint = fingerprint
+        self.expected_utterance_ids = (
+            frozenset(expected_utterance_ids) if expected_utterance_ids is not None else None
+        )
         self.max_tokens_per_shard = max_tokens_per_shard
 
     @property
@@ -153,7 +157,9 @@ class TokenCacheWriter:
         destination = self.cache_path
         self.cache_root.mkdir(parents=True, exist_ok=True)
         if destination.exists():
-            TokenCacheReader(destination, expected_fingerprint=self.fingerprint)
+            existing = TokenCacheReader(destination, expected_fingerprint=self.fingerprint)
+            if self.expected_utterance_ids is not None:
+                existing.require_exact_coverage(self.expected_utterance_ids)
             return destination
 
         temporary_path = Path(
@@ -228,6 +234,8 @@ class TokenCacheWriter:
 
             if not index_records:
                 raise ValueError("A token cache must contain at least one utterance")
+            if self.expected_utterance_ids is not None:
+                _require_exact_coverage(seen_utterance_ids, self.expected_utterance_ids)
 
             index_path = temporary_path / "entries.parquet"
             _write_token_index(index_path, index_records)
@@ -307,6 +315,11 @@ class TokenCacheReader:
     def utterance_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._index))
 
+    def require_exact_coverage(self, expected_utterance_ids: Iterable[str]) -> None:
+        """Reject partial or over-broad caches before they enter a training run."""
+
+        _require_exact_coverage(set(self._index), frozenset(expected_utterance_ids))
+
     def get(self, utterance_id: str) -> CachedTokenSequence:
         """Load and revalidate one unpadded `[time, codebook]` token sequence."""
 
@@ -335,9 +348,24 @@ class TokenCacheReader:
         )
         return CachedTokenSequence(utterance_id=utterance_id, tokens=tokens.copy())
 
+    def frame_count(self, utterance_id: str) -> int:
+        try:
+            return self._index[utterance_id].frame_count
+        except KeyError as error:
+            raise KeyError(f"Utterance not found in token cache: {utterance_id}") from error
+
     def __iter__(self) -> Iterator[CachedTokenSequence]:
         for utterance_id in self.utterance_ids():
             yield self.get(utterance_id)
+
+
+def _require_exact_coverage(actual: set[str], expected: frozenset[str]) -> None:
+    missing = sorted(expected - actual)
+    unexpected = sorted(actual - expected)
+    if missing or unexpected:
+        raise TokenCacheIntegrityError(
+            f"Token cache coverage mismatch; missing={missing[:10]}, unexpected={unexpected[:10]}"
+        )
 
 
 def _validate_clean_tokens(

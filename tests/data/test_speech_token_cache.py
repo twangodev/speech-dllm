@@ -76,3 +76,17 @@ def test_cache_detects_tampered_shard(tmp_path) -> None:
 
     with pytest.raises(TokenCacheIntegrityError, match="Checksum mismatch"):
         TokenCacheReader(cache_path)
+
+
+def test_cache_publication_rejects_partial_manifest_coverage(tmp_path) -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("pyarrow")
+    pytest.importorskip("safetensors")
+    writer = TokenCacheWriter(
+        tmp_path,
+        _fingerprint(),
+        expected_utterance_ids=("utterance-a", "utterance-b"),
+    )
+
+    with pytest.raises(TokenCacheIntegrityError, match="coverage mismatch"):
+        writer.publish((TokenCacheEntry("utterance-a", np.array([[1]], dtype=np.int64)),))

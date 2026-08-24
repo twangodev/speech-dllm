@@ -11,3 +11,13 @@ optimization:
     tf32: true
     maximum_vram_fraction: 0.85
     batch_calibration: length_bucketed
+    micro_batch_size: 1
+    gradient_accumulation_steps: 16
+    weight_decay: 0.01
+    adam_beta1: 0.9
+    adam_beta2: 0.999
+    adam_epsilon: 0.00000001
+    scheduler: constant_with_linear_warmup
+    max_gradient_norm: 1.0
+    log_every_steps: 10
+    checkpoint_every_steps: 1000

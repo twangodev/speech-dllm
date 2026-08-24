@@ -3,6 +3,7 @@
 from speech_dllm.training.checkpoints import (
     CheckpointManifest,
     RngState,
+    TorchGeneratorState,
     TrainingCheckpointStore,
     capture_rng_state,
     restore_rng_state,
@@ -29,6 +30,7 @@ __all__ = [
     "MetricEvent",
     "RngState",
     "SingleDeviceRuntime",
+    "TorchGeneratorState",
     "TrainingCheckpointStore",
     "TrainingLoop",
     "TrainingLoopConfig",

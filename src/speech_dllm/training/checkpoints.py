@@ -24,6 +24,21 @@ class Stateful(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class TorchGeneratorState:
+    """Checkpoint an explicit generator independently from PyTorch's global RNG."""
+
+    generator: Any
+
+    def state_dict(self) -> Mapping[str, Any]:
+        return {"state": self.generator.get_state()}
+
+    def load_state_dict(self, state_dict: Mapping[str, Any]) -> None:
+        if set(state_dict) != {"state"}:
+            raise ValueError("TorchGeneratorState requires exactly one 'state' value")
+        self.generator.set_state(state_dict["state"])
+
+
+@dataclass(frozen=True, slots=True)
 class RngState:
     python: object
     numpy: object | None

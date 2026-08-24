@@ -50,6 +50,16 @@ class ResolvedRecipe:
     digest: str
 
 
+def with_max_steps(resolved: ResolvedRecipe, max_steps: int) -> ResolvedRecipe:
+    """Materialize a CLI duration choice into the canonical run identity."""
+
+    if max_steps <= 0:
+        raise ValueError("max_steps must be positive")
+    optimization = resolved.recipe.optimization.model_copy(update={"max_steps": max_steps})
+    recipe = resolved.recipe.model_copy(update={"optimization": optimization})
+    return _resolved_recipe(recipe, resolved.source_paths)
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
     pass
 
@@ -87,6 +97,13 @@ def load_recipe(
     if issues:
         raise RecipeCapabilityError(issues)
 
+    return _resolved_recipe(recipe, source_paths)
+
+
+def _resolved_recipe(
+    recipe: ExperimentRecipe,
+    source_paths: tuple[Path, ...],
+) -> ResolvedRecipe:
     canonical_json = json.dumps(
         recipe.model_dump(mode="json"),
         sort_keys=True,

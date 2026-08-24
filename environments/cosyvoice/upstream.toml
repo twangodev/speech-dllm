@@ -1,0 +1,7 @@
+[cosyvoice]
+repository = "https://github.com/FunAudioLLM/CosyVoice.git"
+revision = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
+
+[checkpoint]
+model_id = "FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
+revision = "29e01c4e8d000f4bcd70751be16fa94bf3d85a18"

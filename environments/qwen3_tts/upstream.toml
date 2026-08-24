@@ -1,0 +1,7 @@
+[qwen3_tts]
+repository = "https://github.com/QwenLM/Qwen3-TTS.git"
+revision = "022e286b98fbec7e1e916cb940cdf532cd9f488e"
+
+[checkpoint]
+model_id = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+revision = "5d83992436eae1d760afd27aff78a71d676296fc"

@@ -1,6 +1,6 @@
 backend:
   name: cosyvoice3
-  checkpoint: FunAudioLLM/Fun-CosyVoice3-0.5B
+  checkpoint: FunAudioLLM/Fun-CosyVoice3-0.5B-2512@29e01c4e8d000f4bcd70751be16fa94bf3d85a18
   upstream_revision: 074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc
   freeze_tokenizer: true
   freeze_renderer: true

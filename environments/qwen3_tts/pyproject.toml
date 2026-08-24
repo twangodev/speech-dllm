@@ -1,0 +1,13 @@
+[project]
+name = "speech-dllm-qwen3-tts-environment"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "speech-dllm[data,training]",
+]
+
+[tool.uv.sources]
+speech-dllm = { path = "../..", editable = true }
+
+[tool.uv]
+package = false

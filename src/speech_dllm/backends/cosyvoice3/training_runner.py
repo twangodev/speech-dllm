@@ -1,0 +1,312 @@
+"""Executable DELTA-style CosyVoice 3 single-GPU training composition."""
+
+from __future__ import annotations
+
+import hashlib
+import random
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import cast
+
+import numpy as np
+import torch
+from pydantic import JsonValue
+from torch import nn
+from torch.optim.lr_scheduler import LambdaLR
+
+from speech_dllm.backends.cosyvoice3.conditioning import CosyVoice3Conditioning
+from speech_dllm.backends.cosyvoice3.conditioning_encoder import CosyVoice3ConditioningInput
+from speech_dllm.backends.cosyvoice3.factory import (
+    DeltaAdaptationPlan,
+    load_cosyvoice3_delta_backend,
+)
+from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
+from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
+from speech_dllm.data import (
+    CachedDenoisingDataset,
+    CorpusManifest,
+    ManifestRecord,
+    TokenCacheReader,
+)
+from speech_dllm.diffusion import (
+    AbsorbingMaskCorruption,
+    MaskedCleanTokenCrossEntropy,
+    UniformNoiseLevelDistribution,
+)
+from speech_dllm.experiments import (
+    ArtifactIdentity,
+    ProvenanceRecord,
+    ResolvedRecipe,
+    RunDirectory,
+    RunRecord,
+    UpstreamState,
+    capture_git_state,
+    with_max_steps,
+)
+from speech_dllm.experiments.provenance import sha256_file
+from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
+from speech_dllm.training import (
+    JsonlMetricWriter,
+    MaskedDenoisingTrainingStep,
+    SingleDeviceRuntime,
+    TorchGeneratorState,
+    TrainingCheckpointStore,
+    TrainingLoop,
+    TrainingLoopConfig,
+    TrainingState,
+)
+
+DEFAULT_COSYVOICE3_INSTRUCTION = "You are a helpful assistant.<|endofprompt|>"
+
+
+@dataclass(frozen=True, slots=True)
+class CosyVoice3TrainingResult:
+    run_directory: Path
+    final_state: TrainingState
+
+
+def run_cosyvoice3_training(
+    resolved_recipe: ResolvedRecipe,
+    *,
+    run_directory: str | Path,
+    repository_root: str | Path,
+    source_directory: str | Path,
+    model_directory: str | Path,
+    token_cache_directory: str | Path,
+    max_steps: int | None = None,
+) -> CosyVoice3TrainingResult:
+    if max_steps is not None:
+        resolved_recipe = with_max_steps(resolved_recipe, max_steps)
+    recipe = resolved_recipe.recipe
+    if recipe.optimization.max_steps is None:
+        raise ValueError(
+            "DELTA-TTS does not report total training steps; provide --max-steps so the "
+            "choice is materialized into run provenance"
+        )
+    settings = CosyVoice3TrainingSettings.from_recipe(recipe)
+    settings.validate_effective_batch_size(recipe.optimization.effective_batch_size)
+    if recipe.model.trainable.lora is None or recipe.model.trainable.local_convolution is None:
+        raise ValueError("CosyVoice DELTA training requires LoRA and local convolution settings")
+    if not recipe.model.trainable.local_convolution.enabled:
+        raise ValueError("CosyVoice DELTA training requires local convolution to be enabled")
+    source_revision = recipe.backend.upstream_revision
+    if source_revision is None:
+        raise ValueError("CosyVoice recipe must pin backend.upstream_revision")
+    manifest_path = recipe.data.manifest
+    if manifest_path is None:
+        raise ValueError("CosyVoice training recipe must name a manifest")
+
+    selected_device = torch.device(settings.device)
+    if selected_device.type != "cuda" or not torch.cuda.is_available():
+        raise RuntimeError("CosyVoice DELTA training requires a visible CUDA device")
+    torch.backends.cuda.matmul.allow_tf32 = settings.tf32
+    torch.cuda.set_per_process_memory_fraction(settings.maximum_vram_fraction, selected_device)
+    _seed_everything(recipe.experiment.seed)
+
+    source = CosyVoiceSourceCheckout(Path(source_directory), source_revision)
+    source.qualify()
+    manifest = CorpusManifest.from_parquet(manifest_path)
+    token_cache = TokenCacheReader(token_cache_directory)
+    token_cache.require_exact_coverage(record.utterance_id for record in manifest)
+
+    run = RunDirectory(run_directory)
+    repository = Path(repository_root).resolve()
+    checkpoint_reference = recipe.backend.checkpoint
+    if checkpoint_reference is None:
+        raise ValueError("CosyVoice recipe must pin backend.checkpoint")
+    run.initialize(
+        resolved_recipe,
+        ProvenanceRecord(
+            run_id=run.path.name,
+            created_at=datetime.now(timezone.utc),
+            recipe_sha256=resolved_recipe.digest,
+            framework_git=capture_git_state(repository),
+            upstreams=(
+                UpstreamState(
+                    name="cosyvoice",
+                    repository_url="https://github.com/FunAudioLLM/CosyVoice.git",
+                    revision=source_revision,
+                ),
+            ),
+            checkpoints=(
+                ArtifactIdentity(
+                    name="cosyvoice3",
+                    uri=str(Path(model_directory).resolve()),
+                    sha256=hashlib.sha256(checkpoint_reference.encode()).hexdigest(),
+                ),
+            ),
+            dataset_manifest_sha256=manifest.digest,
+            token_cache_sha256=token_cache.fingerprint.digest,
+            package_lock_sha256=sha256_file(repository / "uv.lock"),
+            hardware=_hardware_identity(selected_device),
+            precision=recipe.optimization.precision,
+            seeds={
+                "python": recipe.experiment.seed,
+                "numpy": recipe.experiment.seed,
+                "torch": recipe.experiment.seed,
+            },
+            deterministic_algorithms=False,
+        ),
+    )
+    run.records.append(
+        RunRecord(
+            sequence=0,
+            timestamp=datetime.now(timezone.utc),
+            event="status",
+            payload={"status": "loading_backend", "device": str(selected_device)},
+        )
+    )
+
+    try:
+        lora = recipe.model.trainable.lora
+        local_convolution = recipe.model.trainable.local_convolution
+        loaded = load_cosyvoice3_delta_backend(
+            source=source,
+            model_directory=Path(model_directory),
+            adaptation=DeltaAdaptationPlan(
+                lora=LoraAdaptation(
+                    rank=lora.rank,
+                    alpha=int(lora.alpha),
+                    dropout=lora.dropout,
+                    target_modules=lora.targets,
+                ),
+                local_convolution_kernel_size=local_convolution.kernel_size,
+                local_convolution_dropout=local_convolution.dropout,
+            ),
+            device=selected_device,
+            dtype=(torch.bfloat16 if recipe.optimization.precision == "bf16" else torch.float32),
+        )
+        model = cast(nn.Module, loaded.backend.denoiser)
+        dataset = CachedDenoisingDataset[
+            CosyVoice3ConditioningInput,
+            CosyVoice3Conditioning,
+        ](
+            manifest=manifest,
+            token_cache=token_cache,
+            target_projector=loaded.backend.target_projector,
+            conditioning_encoder=loaded.backend.conditioning_encoder,
+            raw_conditioning_factory=_conditioning_input,
+            conditioning_device_transfer=lambda conditioning, device: conditioning.to(device),
+            train_splits=frozenset(recipe.data.train_splits),
+            batch_size=settings.micro_batch_size,
+            batch_order=settings.batch_calibration,
+            seed=recipe.experiment.seed,
+            device=selected_device,
+        )
+        trainable_parameters = tuple(
+            parameter for parameter in model.parameters() if parameter.requires_grad
+        )
+        if not trainable_parameters:
+            raise RuntimeError("CosyVoice adaptation produced no trainable parameters")
+        optimizer = torch.optim.AdamW(
+            trainable_parameters,
+            lr=recipe.optimization.learning_rate,
+            betas=(settings.adam_beta1, settings.adam_beta2),
+            eps=settings.adam_epsilon,
+            weight_decay=settings.weight_decay,
+        )
+        scheduler = LambdaLR(
+            optimizer,
+            lr_lambda=lambda step: min((step + 1) / max(recipe.optimization.warmup_steps, 1), 1.0),
+        )
+        generator = torch.Generator(device=selected_device).manual_seed(recipe.experiment.seed)
+        training_step: MaskedDenoisingTrainingStep[CosyVoice3Conditioning] = (
+            MaskedDenoisingTrainingStep(
+                noise_level_distribution=UniformNoiseLevelDistribution(),
+                corruption_process=AbsorbingMaskCorruption(),
+                denoiser=loaded.backend.denoiser,
+                objective=MaskedCleanTokenCrossEntropy(),
+                device=selected_device,
+                generator=generator,
+            )
+        )
+        checkpoint_store = TrainingCheckpointStore(run.path / "checkpoints")
+        checkpoint_store.disk_space_policy.require_capacity(checkpoint_store.root)
+
+        def checkpoint(state: TrainingState) -> None:
+            checkpoint_store.save(
+                f"step-{state.global_step:08d}",
+                components={
+                    "adaptation": TrainableParameterState(model),
+                    "diffusion_generator": TorchGeneratorState(generator),
+                    "optimizer": optimizer,
+                    "scheduler": scheduler,
+                },
+                training_state=asdict(state),
+            )
+
+        final_state = TrainingLoop(
+            config=TrainingLoopConfig(
+                max_steps=recipe.optimization.max_steps,
+                gradient_accumulation_steps=settings.gradient_accumulation_steps,
+                log_every_steps=settings.log_every_steps,
+                checkpoint_every_steps=settings.checkpoint_every_steps,
+                max_gradient_norm=settings.max_gradient_norm,
+            ),
+            runtime=SingleDeviceRuntime(
+                mixed_precision=("bf16" if recipe.optimization.precision == "bf16" else None),
+                device_type=selected_device.type,
+            ),
+            model=model,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            training_batches=dataset,
+            training_step=training_step,
+            metric_writer=JsonlMetricWriter(run.path / "metrics" / "training.jsonl"),
+            checkpoint=checkpoint,
+        ).run()
+        if final_state.global_step % settings.checkpoint_every_steps:
+            checkpoint(final_state)
+        run.records.append(
+            RunRecord(
+                sequence=1,
+                timestamp=datetime.now(timezone.utc),
+                event="status",
+                step=final_state.global_step,
+                payload={"status": "completed"},
+            )
+        )
+        return CosyVoice3TrainingResult(run.path, final_state)
+    except BaseException as error:
+        run.records.append(
+            RunRecord(
+                sequence=1,
+                timestamp=datetime.now(timezone.utc),
+                event="failure",
+                payload={"error_type": type(error).__name__, "message": str(error)},
+            )
+        )
+        raise
+
+
+def _conditioning_input(
+    target: ManifestRecord,
+    prompt: ManifestRecord,
+    prompt_tokens: torch.Tensor,
+) -> CosyVoice3ConditioningInput:
+    return CosyVoice3ConditioningInput(
+        instruction=DEFAULT_COSYVOICE3_INSTRUCTION,
+        prompt_text=prompt.normalized_text,
+        target_text=target.normalized_text,
+        prompt_speech_tokens=prompt_tokens[..., 0],
+    )
+
+
+def _seed_everything(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def _hardware_identity(device: torch.device) -> dict[str, JsonValue]:
+    properties = torch.cuda.get_device_properties(device)
+    return {
+        "device": str(device),
+        "torch": str(torch.__version__),
+        "cuda": str(torch.version.cuda),
+        "gpu_name": properties.name,
+        "gpu_memory_bytes": properties.total_memory,
+        "compute_capability": f"{properties.major}.{properties.minor}",
+    }

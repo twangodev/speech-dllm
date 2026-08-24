@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
+import torch
 from torch import Generator
 
 from speech_dllm.contracts.speech_denoiser import SpeechDenoiser
@@ -47,6 +48,7 @@ class IterativeMaskedSampler(Generic[ConditioningT]):
         if self.maximum_steps <= 0:
             raise ValueError("maximum_steps must be positive")
 
+    @torch.inference_mode()
     def sample(
         self,
         denoiser: SpeechDenoiser[ConditioningT],

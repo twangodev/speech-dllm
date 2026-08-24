@@ -18,6 +18,10 @@ from speech_dllm.domain.speech_token_lattice import (
     CorruptedSpeechTokenLattice,
 )
 from speech_dllm.domain.speech_token_layout import SpeechTokenLayout
+from speech_dllm.domain.token_generation_stages import (
+    CodecCompleteSpeechTokenLattice,
+    GeneratedSpeechTokenLattice,
+)
 from speech_dllm.domain.token_position_mask import TokenPositionMask
 
 __all__ = [
@@ -26,10 +30,12 @@ __all__ = [
     "CleanTokenDistribution",
     "CodebookRole",
     "CodebookSpec",
+    "CodecCompleteSpeechTokenLattice",
     "CorruptedSpeechTokenLattice",
     "DenoisingLoss",
     "DenoisingProblem",
     "DenoisingState",
+    "GeneratedSpeechTokenLattice",
     "SamplingResult",
     "SamplingStepTrace",
     "SamplingTrace",

@@ -1,5 +1,6 @@
 """Validated corpora, deterministic prompting, and immutable token caches."""
 
+from speech_dllm.data.cached_denoising_dataset import CachedDenoisingDataset
 from speech_dllm.data.dataset_validation import (
     AudioValidationOptions,
     validate_audio_assets,
@@ -30,6 +31,7 @@ from speech_dllm.data.speech_token_cache import (
 
 __all__ = [
     "AudioValidationOptions",
+    "CachedDenoisingDataset",
     "CachedTokenSequence",
     "CodebookFingerprint",
     "CorpusManifest",
