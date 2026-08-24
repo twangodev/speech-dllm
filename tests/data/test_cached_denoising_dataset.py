@@ -32,7 +32,7 @@ class TupleConditioningEncoder:
 def test_cached_dataset_builds_denoising_problem_with_deterministic_prompt(
     tmp_path: Path,
 ) -> None:
-    manifest = CorpusManifest((_record("a"), _record("b")))
+    manifest = CorpusManifest((_record("a"), _record("b"), _record("c", split="dev")))
     layout = SpeechTokenLayout(
         codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 16, 16),),
         frame_rate_hz=Fraction(25, 1),
@@ -57,11 +57,12 @@ def test_cached_dataset_builds_denoising_problem_with_deterministic_prompt(
     cache_path = TokenCacheWriter(
         tmp_path,
         fingerprint,
-        expected_utterance_ids=("a", "b"),
+        expected_utterance_ids=("a", "b", "c"),
     ).publish(
         (
             TokenCacheEntry("a", np.array([[1], [2]], dtype=np.int64)),
             TokenCacheEntry("b", np.array([[3], [4], [5]], dtype=np.int64)),
+            TokenCacheEntry("c", np.array([[6]], dtype=np.int64)),
         )
     )
     dataset = CachedDenoisingDataset(
@@ -92,7 +93,7 @@ def test_cached_dataset_builds_denoising_problem_with_deterministic_prompt(
     assert problem.conditioning == (("a", "b", (3, 4, 5)), ("b", "a", (1, 2)))
 
 
-def _record(utterance_id: str) -> ManifestRecord:
+def _record(utterance_id: str, *, split: str = "train") -> ManifestRecord:
     return ManifestRecord(
         utterance_id=utterance_id,
         audio_uri=f"/corpus/{utterance_id}.wav",
@@ -102,7 +103,7 @@ def _record(utterance_id: str) -> ManifestRecord:
         language="en-US",
         speaker_id="speaker",
         dataset="fixture",
-        split="train",
+        split=split,
         sample_rate=24_000,
         duration_seconds=1.0,
         num_samples=24_000,

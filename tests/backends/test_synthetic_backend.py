@@ -170,8 +170,8 @@ def test_synthetic_runner_preserves_local_metric_before_wandb_failure(
 
     assert tracking_sink.finish_codes == [1]
     local_metrics = (
-        run_directory / "metrics/training.jsonl"
-    ).read_text(encoding="utf-8").splitlines()
+        (run_directory / "metrics/training.jsonl").read_text(encoding="utf-8").splitlines()
+    )
     assert len(local_metrics) == 1
     events = [
         json.loads(line)

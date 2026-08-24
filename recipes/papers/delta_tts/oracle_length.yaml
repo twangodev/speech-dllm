@@ -15,6 +15,14 @@ experiment:
 length:
   policy: oracle
 
+tracking:
+  wandb:
+    project: speech-dllm
+    group: delta-tts-cosyvoice3
+    job_type: paper-reproduction
+    mode: online
+    checkpoint_artifacts: final
+
 extensions:
   reproduction:
     paper: DELTA-TTS

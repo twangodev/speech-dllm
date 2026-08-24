@@ -108,9 +108,7 @@ class WandbTrackingSink:
         """Publish an event using its framework step rather than W&B's event index."""
 
         payload: dict[str, object] = {"global_step": event.step}
-        payload.update(
-            {f"{event.split}/{name}": value for name, value in event.metrics.items()}
-        )
+        payload.update({f"{event.split}/{name}": value for name, value in event.metrics.items()})
         payload.update({f"counters/{name}": value for name, value in event.counters.items()})
         self._run.log(payload)
 

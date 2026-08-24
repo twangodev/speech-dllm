@@ -1,5 +1,5 @@
 evaluation:
-  suites: [seedtts-en, libritts-test-clean]
+  suites: [seedtts-test-en, librispeech-pc-test-clean-subset-b]
   metrics:
     - wer
     - speaker_similarity
@@ -7,4 +7,8 @@ evaluation:
     - token_rtf
     - end_to_end_rtf
     - peak_vram
-  sample_count: 128
+  parameters:
+    full_suite_sample_counts:
+      seedtts-test-en: 1088
+      librispeech-pc-test-clean-subset-b: 1127
+    sampling_seeds: 5

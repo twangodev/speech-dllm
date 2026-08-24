@@ -62,6 +62,15 @@ class FakeOptimizer:
         self.zeroes += 1
 
 
+class FakeEpochBatchSource:
+    def __init__(self) -> None:
+        self.requested_epochs: list[int] = []
+
+    def batches_for_epoch(self, epoch: int) -> list[float]:
+        self.requested_epochs.append(epoch)
+        return [float(epoch + 1)]
+
+
 def test_training_loop_accumulates_exactly_before_each_update() -> None:
     runtime = FakeRuntime()
     optimizer = FakeOptimizer()
@@ -107,3 +116,25 @@ def test_training_loop_accumulates_exactly_before_each_update() -> None:
     assert validations == [2]
     assert checkpoints == [1, 2]
     assert model.training
+
+
+def test_training_loop_requests_explicit_epochs_from_epoch_batch_sources() -> None:
+    source = FakeEpochBatchSource()
+    loop = TrainingLoop(
+        config=TrainingLoopConfig(max_steps=3),
+        runtime=FakeRuntime(),
+        model=FakeModel(),
+        optimizer=FakeOptimizer(),
+        training_batches=source,
+        training_step=lambda value: TrainingStepResult(
+            loss=value,
+            metrics={"loss": value},
+            example_count=1,
+            selected_token_count=1,
+        ),
+    )
+
+    state = loop.run()
+
+    assert source.requested_epochs == [0, 1, 2]
+    assert state.epoch == 2

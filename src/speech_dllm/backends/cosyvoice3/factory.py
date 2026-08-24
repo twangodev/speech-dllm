@@ -41,6 +41,23 @@ class LoadedCosyVoice3Backend:
     native_runtime: Any
 
 
+@dataclass(frozen=True, slots=True)
+class CosyVoice3TrainingFrontend:
+    """The narrow frontend surface used by DELTA training and token inspection."""
+
+    tokenizer: Any
+    allowed_special: str
+    speech_tokenizer_session: Any
+
+
+@dataclass(frozen=True, slots=True)
+class CosyVoice3TrainingRuntime:
+    """Pinned upstream model state without inference-only text normalization."""
+
+    model: Any
+    frontend: CosyVoice3TrainingFrontend
+
+
 def load_cosyvoice3_delta_backend(
     *,
     source: CosyVoiceSourceCheckout,
@@ -58,9 +75,7 @@ def load_cosyvoice3_delta_backend(
             "checkpoint before composing the backend"
         )
 
-    from cosyvoice.cli.cosyvoice import CosyVoice3
-
-    runtime = CosyVoice3(str(model_directory), load_trt=False, load_vllm=False, fp16=False)
+    runtime = _load_training_runtime(model_directory, device)
     language_model = runtime.model.llm
     freeze_parameters(language_model)
     language_model.speech_embedding = TrainableMaskEmbedding(
@@ -116,6 +131,60 @@ def load_cosyvoice3_delta_backend(
         capabilities=COSYVOICE3_CAPABILITIES,
     )
     return LoadedCosyVoice3Backend(backend=backend, native_runtime=runtime)
+
+
+def _load_training_runtime(
+    model_directory: Path,
+    device: torch.device,
+) -> CosyVoice3TrainingRuntime:
+    """Load only model/tokenizer state, excluding mutable text-normalizer downloads."""
+
+    import onnxruntime
+    from cosyvoice.cli.model import CosyVoice3Model
+    from hyperpyyaml import load_hyperpyyaml
+
+    configuration_path = model_directory / "cosyvoice3.yaml"
+    with configuration_path.open(encoding="utf-8") as configuration_file:
+        configuration = load_hyperpyyaml(
+            configuration_file,
+            overrides={
+                "qwen_pretrain_path": str(model_directory / "CosyVoice-BlankEN"),
+            },
+        )
+
+    model = CosyVoice3Model(
+        configuration["llm"],
+        configuration["flow"],
+        configuration["hift"],
+        fp16=False,
+    )
+    model.load(
+        model_directory / "llm.pt",
+        model_directory / "flow.pt",
+        model_directory / "hift.pt",
+    )
+
+    session_options = onnxruntime.SessionOptions()
+    session_options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+    session_options.intra_op_num_threads = 1
+    provider = (
+        ("CUDAExecutionProvider", {"device_id": device.index or 0})
+        if device.type == "cuda"
+        else "CPUExecutionProvider"
+    )
+    speech_tokenizer_session = onnxruntime.InferenceSession(
+        str(model_directory / "speech_tokenizer_v3.onnx"),
+        sess_options=session_options,
+        providers=[provider],
+    )
+    return CosyVoice3TrainingRuntime(
+        model=model,
+        frontend=CosyVoice3TrainingFrontend(
+            tokenizer=configuration["get_tokenizer"](),
+            allowed_special=configuration["allowed_special"],
+            speech_tokenizer_session=speech_tokenizer_session,
+        ),
+    )
 
 
 def _apply_delta_adaptation(

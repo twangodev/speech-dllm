@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
@@ -49,13 +50,19 @@ class CachedDenoisingDataset(Generic[RawConditioningItemT, ConditioningT]):
         self.token_cache.require_exact_coverage(record.utterance_id for record in self.manifest)
 
     def __iter__(self) -> Iterator[DenoisingProblem[ConditioningT]]:
-        records = self._selected_records()
-        pairer = DeterministicPromptPairer(self.manifest, seed=self.seed)
-        records_by_id = self.manifest.by_utterance_id()
+        return iter(self.batches_for_epoch(0))
+
+    def batches_for_epoch(self, epoch: int) -> Iterator[DenoisingProblem[ConditioningT]]:
+        if epoch < 0:
+            raise ValueError("epoch must be non-negative")
+        records = self._selected_records(epoch)
+        training_manifest = CorpusManifest(records)
+        pairer = DeterministicPromptPairer(training_manifest, seed=self.seed)
+        records_by_id = training_manifest.by_utterance_id()
         for offset in range(0, len(records), self.batch_size):
             targets = records[offset : offset + self.batch_size]
             prompts = tuple(
-                records_by_id[pairer.pair(target.utterance_id).prompt_utterance_id]
+                records_by_id[pairer.pair(target.utterance_id, epoch=epoch).prompt_utterance_id]
                 for target in targets
             )
             target_tokens = tuple(self._tokens(target.utterance_id) for target in targets)
@@ -91,18 +98,27 @@ class CachedDenoisingDataset(Generic[RawConditioningItemT, ConditioningT]):
                 fixed_positions=TokenPositionMask(torch.zeros_like(corruptible.values)),
             )
 
-    def _selected_records(self) -> tuple[ManifestRecord, ...]:
-        def order_key(record: ManifestRecord) -> tuple[int, str] | tuple[str]:
-            if self.batch_order == "length_bucketed":
-                return self.token_cache.frame_count(record.utterance_id), record.utterance_id
-            return (record.utterance_id,)
+    def _selected_records(self, epoch: int = 0) -> tuple[ManifestRecord, ...]:
+        selected = tuple(record for record in self.manifest if record.split in self.train_splits)
+        if self.batch_order == "utterance_id":
+            return tuple(sorted(selected, key=lambda record: record.utterance_id))
 
-        return tuple(
-            sorted(
-                (record for record in self.manifest if record.split in self.train_splits),
-                key=order_key,
-            )
+        ordered = sorted(
+            selected,
+            key=lambda record: (
+                self.token_cache.frame_count(record.utterance_id),
+                record.utterance_id,
+            ),
         )
+        randomizer = random.Random(f"{self.seed}:{epoch}")
+        bucket_size = max(self.batch_size * 100, self.batch_size)
+        buckets = [
+            ordered[offset : offset + bucket_size] for offset in range(0, len(ordered), bucket_size)
+        ]
+        for bucket in buckets:
+            randomizer.shuffle(bucket)
+        randomizer.shuffle(buckets)
+        return tuple(record for bucket in buckets for record in bucket)
 
     def _tokens(self, utterance_id: str) -> Tensor:
         cached = self.token_cache.get(utterance_id)

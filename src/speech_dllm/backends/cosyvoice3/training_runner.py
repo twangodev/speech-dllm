@@ -22,7 +22,15 @@ from speech_dllm.backends.cosyvoice3.factory import (
     DeltaAdaptationPlan,
     load_cosyvoice3_delta_backend,
 )
+from speech_dllm.backends.cosyvoice3.model_snapshot import (
+    CosyVoice3ModelSnapshot,
+    parse_hugging_face_checkpoint,
+)
 from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
+from speech_dllm.backends.cosyvoice3.token_cache_preparation import (
+    TOKENIZER_FILENAME,
+    cosyvoice3_token_cache_fingerprint,
+)
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
 from speech_dllm.data import (
     CachedDenoisingDataset,
@@ -113,14 +121,24 @@ def run_cosyvoice3_training(
     source = CosyVoiceSourceCheckout(Path(source_directory), source_revision)
     source.qualify()
     manifest = CorpusManifest.from_parquet(manifest_path)
-    token_cache = TokenCacheReader(token_cache_directory)
-    token_cache.require_exact_coverage(record.utterance_id for record in manifest)
-
     run = RunDirectory(run_directory)
     repository = Path(repository_root).resolve()
     checkpoint_reference = recipe.backend.checkpoint
     if checkpoint_reference is None:
         raise ValueError("CosyVoice recipe must pin backend.checkpoint")
+    _, checkpoint_revision = parse_hugging_face_checkpoint(checkpoint_reference)
+    model_snapshot = CosyVoice3ModelSnapshot(Path(model_directory), checkpoint_revision)
+    model_snapshot.qualify()
+    expected_token_cache = cosyvoice3_token_cache_fingerprint(
+        manifest,
+        tokenizer_checkpoint=model_snapshot.root / TOKENIZER_FILENAME,
+        backend_revision=source_revision,
+    )
+    token_cache = TokenCacheReader(
+        token_cache_directory,
+        expected_fingerprint=expected_token_cache,
+    )
+    token_cache.require_exact_coverage(record.utterance_id for record in manifest)
     run.initialize(
         resolved_recipe,
         ProvenanceRecord(
@@ -137,14 +155,19 @@ def run_cosyvoice3_training(
             ),
             checkpoints=(
                 ArtifactIdentity(
-                    name="cosyvoice3",
-                    uri=str(Path(model_directory).resolve()),
-                    sha256=hashlib.sha256(checkpoint_reference.encode()).hexdigest(),
+                    name="cosyvoice3-llm",
+                    uri=str((model_snapshot.root / "llm.pt").resolve()),
+                    sha256=model_snapshot.file_sha256("llm.pt"),
+                ),
+                ArtifactIdentity(
+                    name="cosyvoice3-speech-tokenizer",
+                    uri=str((model_snapshot.root / TOKENIZER_FILENAME).resolve()),
+                    sha256=expected_token_cache.checkpoint_sha256,
                 ),
             ),
             dataset_manifest_sha256=manifest.digest,
             token_cache_sha256=token_cache.fingerprint.digest,
-            package_lock_sha256=sha256_file(repository / "uv.lock"),
+            package_lock_sha256=sha256_file(repository / "environments" / "cosyvoice" / "uv.lock"),
             hardware=_hardware_identity(selected_device),
             precision=recipe.optimization.precision,
             seeds={
@@ -196,6 +219,8 @@ def run_cosyvoice3_training(
             dtype=(torch.bfloat16 if recipe.optimization.precision == "bf16" else torch.float32),
         )
         model = cast(nn.Module, loaded.backend.denoiser)
+        if recipe.optimization.gradient_checkpointing:
+            _enable_gradient_checkpointing(model)
         dataset = CachedDenoisingDataset[
             CosyVoice3ConditioningInput,
             CosyVoice3Conditioning,
@@ -366,3 +391,15 @@ def _hardware_identity(device: torch.device) -> dict[str, JsonValue]:
 def _wandb_checkpoint_name(local_run_id: str) -> str:
     run_digest = hashlib.sha256(local_run_id.encode("utf-8")).hexdigest()[:16]
     return f"run-{run_digest}-checkpoint"
+
+
+def _enable_gradient_checkpointing(model: nn.Module) -> None:
+    for module in model.modules():
+        enable = getattr(module, "gradient_checkpointing_enable", None)
+        if callable(enable):
+            enable()
+            return
+    raise RuntimeError(
+        "Recipe requires gradient checkpointing, but the adapted CosyVoice model "
+        "does not expose gradient_checkpointing_enable()"
+    )

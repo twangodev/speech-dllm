@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from speech_dllm.training.metrics import MetricEvent, MetricSink
 from speech_dllm.training.ports import TrainingRuntime
@@ -85,6 +85,13 @@ ValidationCallback = Callable[[TrainingState], Mapping[str, float]]
 CheckpointCallback = Callable[[TrainingState], None]
 
 
+@runtime_checkable
+class EpochBatchSource(Protocol):
+    """Build a deterministic batch order and augmentations for one explicit epoch."""
+
+    def batches_for_epoch(self, epoch: int) -> Iterable[Any]: ...
+
+
 class TrainingLoop:
     def __init__(
         self,
@@ -93,7 +100,7 @@ class TrainingLoop:
         runtime: TrainingRuntime,
         model: Any,
         optimizer: Any,
-        training_batches: Iterable[Any],
+        training_batches: Iterable[Any] | EpochBatchSource,
         training_step: Callable[[Any], TrainingStepResult],
         scheduler: Any | None = None,
         metric_writer: MetricSink | None = None,
@@ -207,14 +214,19 @@ class TrainingLoop:
 
 
 def _resumable_batches(
-    training_batches: Iterable[Any],
+    training_batches: Iterable[Any] | EpochBatchSource,
     initial_state: TrainingState,
 ) -> Iterator[tuple[int, int, Any]]:
     epoch = initial_state.epoch
     batches_to_skip = initial_state.batches_in_epoch
     while True:
         produced = False
-        for batch_index, batch in enumerate(training_batches):
+        epoch_batches = (
+            training_batches.batches_for_epoch(epoch)
+            if isinstance(training_batches, EpochBatchSource)
+            else training_batches
+        )
+        for batch_index, batch in enumerate(epoch_batches):
             produced = True
             if batch_index < batches_to_skip:
                 continue
