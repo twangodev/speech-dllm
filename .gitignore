@@ -211,6 +211,14 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# speech-dllm local state and large artifacts
+.speech-dllm.local.yaml
+runs/
+artifacts/
+checkpoints/
+token-cache/
+*.partial
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

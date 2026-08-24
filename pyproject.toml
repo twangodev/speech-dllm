@@ -1,5 +1,82 @@
 [project]
 name = "speech-dllm"
 version = "0.1.0"
-requires-python = ">=3.12"
-dependencies = []
+description = "Composable discrete diffusion language modeling for speech tokens"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "einops>=0.8,<1",
+    "fsspec>=2024.12,<2027",
+    "jaxtyping>=0.2.36,<1",
+    "numpy>=1.26,<3",
+    "pydantic>=2.10,<3",
+    "pyyaml>=6,<7",
+    "rich>=13.9,<15",
+    "safetensors>=0.5,<1",
+    "torch>=2.7,<3",
+    "typer>=0.15,<1",
+    "typing-extensions>=4.12,<5",
+]
+
+[project.optional-dependencies]
+training = [
+    "accelerate>=1.2,<2",
+    "peft>=0.14,<1",
+    "tensorboard>=2.18,<3",
+]
+data = [
+    "pyarrow>=18,<24",
+    "soundfile>=0.13,<1",
+    "torchaudio>=2.7,<3",
+]
+evaluation = [
+    "jiwer>=3.1,<5",
+]
+dev = [
+    "hypothesis>=6.120,<7",
+    "pyright>=1.1.390,<2",
+    "pytest>=8.3,<10",
+    "pytest-cov>=6,<8",
+    "ruff>=0.9,<1",
+]
+
+[project.scripts]
+speech-dllm = "speech_dllm.cli:app"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/speech_dllm"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-config --strict-markers"
+testpaths = ["tests"]
+markers = [
+    "gpu: requires a CUDA-capable GPU",
+    "integration: exercises optional or external integrations",
+    "reproduction: long-running paper reproduction",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pyright]
+pythonVersion = "3.10"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+include = ["src"]
+exclude = ["environments", "third_party"]
+reportMissingImports = false
+reportMissingTypeStubs = false
+reportUnknownArgumentType = false
+reportUnknownLambdaType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
