@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from contextlib import nullcontext
+from typing import Any
+
+from speech_dllm.training.engine import TrainingLoop, TrainingLoopConfig, TrainingState
+from speech_dllm.training.training_step import TrainingStepResult
+
+
+class FakeRuntime:
+    is_main_process = True
+
+    def __init__(self) -> None:
+        self.backward_values: list[float] = []
+        self.clip_calls = 0
+
+    def backward(self, loss: float) -> None:
+        self.backward_values.append(loss)
+
+    def clip_grad_norm_(self, parameters: Any, max_norm: float) -> None:
+        list(parameters)
+        assert max_norm == 1.0
+        self.clip_calls += 1
+
+    def no_sync(self, model: Any, *, enabled: bool) -> Any:
+        return nullcontext()
+
+    def autocast(self) -> Any:
+        return nullcontext()
+
+    def wait_for_everyone(self) -> None:
+        pass
+
+    def unwrap_model(self, model: Any) -> Any:
+        return model
+
+
+class FakeModel:
+    def __init__(self) -> None:
+        self.training = True
+
+    def parameters(self) -> list[object]:
+        return [object()]
+
+    def train(self) -> None:
+        self.training = True
+
+    def eval(self) -> None:
+        self.training = False
+
+
+class FakeOptimizer:
+    def __init__(self) -> None:
+        self.steps = 0
+        self.zeroes = 0
+
+    def step(self) -> None:
+        self.steps += 1
+
+    def zero_grad(self, *, set_to_none: bool) -> None:
+        assert set_to_none
+        self.zeroes += 1
+
+
+def test_training_loop_accumulates_exactly_before_each_update() -> None:
+    runtime = FakeRuntime()
+    optimizer = FakeOptimizer()
+    model = FakeModel()
+    validations: list[int] = []
+    checkpoints: list[int] = []
+
+    def validate(state: TrainingState) -> dict[str, float]:
+        assert not model.training
+        validations.append(state.global_step)
+        return {"loss": 0.5}
+
+    loop = TrainingLoop(
+        config=TrainingLoopConfig(
+            max_steps=2,
+            gradient_accumulation_steps=2,
+            validate_every_steps=2,
+            checkpoint_every_steps=1,
+        ),
+        runtime=runtime,
+        model=model,
+        optimizer=optimizer,
+        training_batches=[1.0, 2.0, 3.0],
+        training_step=lambda value: TrainingStepResult(
+            loss=value,
+            metrics={"loss": value},
+            example_count=1,
+            selected_token_count=4,
+        ),
+        validation=validate,
+        checkpoint=lambda state: checkpoints.append(state.global_step),
+    )
+
+    state = loop.run()
+
+    assert state.global_step == 2
+    assert state.micro_step == 4
+    assert state.examples_seen == 4
+    assert state.selected_tokens_seen == 16
+    assert optimizer.steps == 2
+    assert runtime.backward_values == [0.5, 1.0, 1.5, 0.5]
+    assert runtime.clip_calls == 2
+    assert validations == [2]
+    assert checkpoints == [1, 2]
+    assert model.training
