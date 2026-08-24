@@ -1,0 +1,147 @@
+from fractions import Fraction
+
+import pytest
+import torch
+
+from speech_dllm.diffusion import (
+    AbsorbingMaskCorruption,
+    InverseNoiseLevelWeighting,
+    MaskedCleanTokenCrossEntropy,
+    MaskedTokenReduction,
+    UniformNoiseLevelDistribution,
+)
+from speech_dllm.domain import (
+    CleanSpeechTokenLattice,
+    CleanTokenDistribution,
+    CodebookRole,
+    CodebookSpec,
+    DenoisingProblem,
+    SpeechTokenLayout,
+    TokenPositionMask,
+)
+
+
+def make_problem() -> DenoisingProblem[str]:
+    layout = SpeechTokenLayout(
+        codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 4, mask_token_id=9),),
+        frame_rate_hz=Fraction(25, 1),
+    )
+    clean = CleanSpeechTokenLattice(
+        tokens=torch.tensor([[[0], [1], [2]], [[1], [2], [3]]]),
+        valid_positions=torch.ones(2, 3, dtype=torch.bool),
+        layout=layout,
+    )
+    corruptible = TokenPositionMask(
+        torch.tensor(
+            [
+                [[False], [True], [True]],
+                [[False], [True], [True]],
+            ]
+        )
+    )
+    fixed = TokenPositionMask(clean.valid_token_positions.values & ~corruptible.values)
+    return DenoisingProblem(clean, "text", corruptible, fixed)
+
+
+def test_uniform_noise_distribution_respects_bounds_and_seed() -> None:
+    distribution = UniformNoiseLevelDistribution(minimum=0.2, maximum=0.7)
+    first = distribution.sample(32, device="cpu", generator=torch.Generator().manual_seed(3))
+    second = distribution.sample(32, device="cpu", generator=torch.Generator().manual_seed(3))
+
+    assert torch.equal(first, second)
+    assert bool(torch.all((first >= 0.2) & (first < 0.7)))
+
+
+def test_absorbing_corruption_preserves_fixed_positions() -> None:
+    problem = make_problem()
+    state = AbsorbingMaskCorruption().corrupt(
+        problem,
+        torch.ones(2),
+        generator=torch.Generator().manual_seed(1),
+    )
+
+    assert torch.equal(state.noisy_tokens.tokens[:, 0], problem.clean_tokens.tokens[:, 0])
+    assert torch.all(state.noisy_tokens.unknown_positions[:, 1:])
+    assert torch.all(state.noisy_tokens.tokens[:, 1:] == 9)
+
+
+def test_absorbing_corruption_ensures_a_training_target_for_nonzero_t() -> None:
+    problem = make_problem()
+    state = AbsorbingMaskCorruption().corrupt(
+        problem,
+        torch.full((2,), 1.0e-9),
+        generator=torch.Generator().manual_seed(5),
+    )
+
+    assert state.noisy_tokens.unknown_position_mask.count().tolist() == [1, 1]
+
+
+def test_inverse_noise_weighting_is_clamped_at_zero() -> None:
+    weights = InverseNoiseLevelWeighting(minimum_noise_level=0.1).weights(
+        torch.tensor([0.0, 0.5, 1.0])
+    )
+    assert torch.allclose(weights, torch.tensor([10.0, 2.0, 1.0]))
+
+
+def test_masked_x0_loss_ignores_fixed_positions() -> None:
+    problem = make_problem()
+    logits = torch.full((2, 3, 4), -10.0)
+    logits.scatter_(-1, problem.clean_tokens.tokens, 10.0)
+    logits[:, 0] = -10.0
+    logits[:, 0, 3] = 10.0  # Deliberately wrong at fixed positions.
+    prediction = CleanTokenDistribution((logits,), problem.clean_tokens.layout)
+    objective = MaskedCleanTokenCrossEntropy(
+        weighting=InverseNoiseLevelWeighting(),
+        reduction=MaskedTokenReduction.MEAN_OVER_SELECTED_TOKENS,
+    )
+
+    loss = objective.compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.corruptible_positions,
+        torch.ones(2),
+    )
+
+    assert loss.selected_token_count == 4
+    assert loss.loss.item() < 1.0e-6
+
+
+def test_masked_x0_loss_rejects_an_empty_selection() -> None:
+    problem = make_problem()
+    prediction = CleanTokenDistribution(
+        (torch.zeros(2, 3, 4),),
+        problem.clean_tokens.layout,
+    )
+    with pytest.raises(ValueError, match="at least one"):
+        MaskedCleanTokenCrossEntropy().compute_loss(
+            prediction,
+            problem.clean_tokens,
+            TokenPositionMask(torch.zeros_like(problem.corruptible_positions.values)),
+            torch.ones(2),
+        )
+
+
+def test_masked_x0_loss_does_not_interpret_padding_as_a_class_id() -> None:
+    problem = make_problem()
+    padded_target = CleanSpeechTokenLattice(
+        tokens=torch.tensor([[[0], [1], [-999]], [[1], [2], [-999]]]),
+        valid_positions=torch.tensor([[True, True, False], [True, True, False]]),
+        layout=problem.clean_tokens.layout,
+    )
+    selected = TokenPositionMask(
+        torch.tensor(
+            [
+                [[False], [True], [False]],
+                [[False], [True], [False]],
+            ]
+        )
+    )
+
+    loss = MaskedCleanTokenCrossEntropy().compute_loss(
+        CleanTokenDistribution((torch.zeros(2, 3, 4),), padded_target.layout),
+        padded_target,
+        selected,
+        torch.ones(2),
+    )
+
+    assert torch.isfinite(loss.loss)
