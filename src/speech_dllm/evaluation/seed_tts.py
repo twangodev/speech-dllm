@@ -75,10 +75,14 @@ class SeedTtsEvaluationSet:
         if len(set(case_ids)) != len(case_ids):
             raise ValueError("Seed-TTS metadata contains duplicate utterance IDs")
         missing_paths = tuple(
-            path
-            for case in cases
-            for path in (case.prompt_audio_path, case.reference_audio_path)
-            if path is not None and not path.is_file()
+            sorted(
+                {
+                    path
+                    for case in cases
+                    for path in (case.prompt_audio_path, case.reference_audio_path)
+                    if path is not None and not path.is_file()
+                }
+            )
         )
         if missing_paths:
             preview = [str(path) for path in missing_paths[:5]]
@@ -154,10 +158,9 @@ class SeedTtsEvaluationSet:
             )
         utterance_id, prompt_text, prompt_reference, target_text = columns[:4]
         prompt_audio_path = (self.meta_path.parent / prompt_reference).resolve()
-        target_reference = (
-            columns[4] if len(columns) == 5 else f"wavs/{utterance_id}.wav"
+        reference_audio_path = (
+            (self.meta_path.parent / columns[4]).resolve() if len(columns) == 5 else None
         )
-        reference_audio_path = (self.meta_path.parent / target_reference).resolve()
         return SpeechEvaluationCase(
             case_id=utterance_id,
             prompt_audio_path=prompt_audio_path,
