@@ -1,0 +1,101 @@
+from fractions import Fraction
+
+import torch
+from torch import Tensor
+
+from speech_dllm.domain import (
+    CleanTokenDistribution,
+    CodebookRole,
+    CodebookSpec,
+    DenoisingState,
+    SpeechTokenLayout,
+)
+from speech_dllm.domain.token_generation_stages import (
+    CodecCompleteSpeechTokenLattice,
+    GeneratedSpeechTokenLattice,
+)
+from speech_dllm.generation import SpeechGenerator
+from speech_dllm.sampling import IterativeMaskedSampler
+
+
+class PositionDenoiser:
+    def __init__(self, layout: SpeechTokenLayout) -> None:
+        self.layout = layout
+
+    def predict_clean_tokens(
+        self,
+        state: DenoisingState,
+        conditioning: object,
+    ) -> CleanTokenDistribution:
+        del conditioning
+        vocabulary_size = self.layout.codebooks[0].vocabulary_size
+        target_ids = (
+            torch.arange(
+                state.noisy_tokens.tokens.shape[1], device=state.noisy_tokens.tokens.device
+            )
+            + 1
+        ) % vocabulary_size
+        target_ids = target_ids[None, :].expand(state.noisy_tokens.batch_size, -1)
+        logits = torch.full((*target_ids.shape, vocabulary_size), -100.0)
+        logits.scatter_(-1, target_ids.unsqueeze(-1), 100.0)
+        return CleanTokenDistribution((logits,), self.layout)
+
+
+class IdentityCompleter:
+    def __init__(self, layout: SpeechTokenLayout) -> None:
+        self.generated_layout = layout
+        self.codec_layout = layout
+
+    def complete_lattice(
+        self,
+        generated_tokens: GeneratedSpeechTokenLattice,
+        conditioning: object,
+    ) -> CodecCompleteSpeechTokenLattice:
+        del conditioning
+        return CodecCompleteSpeechTokenLattice(generated_tokens.lattice)
+
+
+class TokenWaveformRenderer:
+    def render(
+        self,
+        tokens: CodecCompleteSpeechTokenLattice,
+        conditioning: object,
+    ) -> tuple[Tensor, Tensor]:
+        del conditioning
+        lattice = tokens.lattice
+        return (
+            lattice.tokens[..., 0].to(torch.float32),
+            lattice.valid_positions.sum(dim=1),
+        )
+
+
+def test_generator_composes_sampling_completion_and_rendering() -> None:
+    layout = SpeechTokenLayout(
+        codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 8, mask_token_id=9),),
+        frame_rate_hz=Fraction(25, 1),
+    )
+    generator = SpeechGenerator[object, object, object](
+        generated_layout=layout,
+        denoiser=PositionDenoiser(layout),
+        sampler=IterativeMaskedSampler(maximum_steps=2),
+        lattice_completer=IdentityCompleter(layout),
+        waveform_renderer=TokenWaveformRenderer(),
+    )
+
+    result = generator.generate(
+        target_lengths=torch.tensor([4, 2]),
+        denoiser_conditioning=object(),
+        completion_conditioning=object(),
+        render_conditioning=object(),
+        random_generator=torch.Generator().manual_seed(7),
+        record_trace=True,
+    )
+
+    assert result.generated_tokens.lattice.tokens.tolist() == [
+        [[1], [2], [3], [4]],
+        [[1], [2], [0], [0]],
+    ]
+    assert result.waveforms.tolist() == [[1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 0.0, 0.0]]
+    assert result.waveform_lengths.tolist() == [4, 2]
+    assert result.trace is not None
+    assert len(result.trace.steps) == 2
