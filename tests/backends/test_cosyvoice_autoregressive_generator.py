@@ -23,14 +23,14 @@ class FixtureRuntime:
         self,
         target_text: str,
         prompt_text: str,
-        prompt_waveform: torch.Tensor,
+        prompt_audio_path: str,
         **kwargs: object,
     ) -> tuple[dict[str, torch.Tensor], ...]:
         self.calls.append(
             {
                 "target_text": target_text,
                 "prompt_text": prompt_text,
-                "prompt_waveform": prompt_waveform,
+                "prompt_audio_path": prompt_audio_path,
                 **kwargs,
             }
         )
@@ -69,6 +69,4 @@ def test_native_ar_generator_writes_backend_neutral_evidence(tmp_path: Path) -> 
     assert artifact.metrics["end_to_end_rtf"] >= 0
     assert "token_rtf" not in artifact.metrics
     assert runtime.calls[0]["target_text"] == "Target sentence."
-    prompt_waveform = runtime.calls[0]["prompt_waveform"]
-    assert isinstance(prompt_waveform, torch.Tensor)
-    assert prompt_waveform.shape == (1, 24_000)
+    assert runtime.calls[0]["prompt_audio_path"] == str(prompt_path)

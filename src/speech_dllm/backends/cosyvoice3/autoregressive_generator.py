@@ -109,13 +109,12 @@ class CosyVoice3AutoregressiveGenerator:
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
-        prompt_waveform = _load_prompt_audio(case.prompt_audio_path, self.runtime.sample_rate)
         started = perf_counter()
         fragments = tuple(
             self.runtime.inference_zero_shot(
                 case.target_text,
                 case.prompt_text,
-                prompt_waveform,
+                str(case.prompt_audio_path),
                 stream=False,
                 speed=1.0,
                 text_frontend=True,
@@ -153,20 +152,6 @@ class CosyVoice3AutoregressiveGenerator:
         )
         artifact.write(artifact_path)
         return artifact
-
-
-def _load_prompt_audio(path: Path, sample_rate_hz: int) -> torch.Tensor:
-    import soundfile
-    from scipy import signal
-
-    audio, source_sample_rate_hz = soundfile.read(path, always_2d=True, dtype="float32")
-    waveform = audio.mean(axis=1)
-    if source_sample_rate_hz != sample_rate_hz:
-        waveform = signal.resample(
-            waveform,
-            int(len(waveform) * sample_rate_hz / source_sample_rate_hz),
-        )
-    return torch.from_numpy(waveform).unsqueeze(0)
 
 
 def _write_audio(path: Path, waveform: torch.Tensor, sample_rate_hz: int) -> None:
