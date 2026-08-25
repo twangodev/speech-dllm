@@ -74,7 +74,7 @@ class SpeechEvaluationRecord(BaseModel):
     insertions: int = Field(ge=0)
     reference_word_count: int = Field(gt=0)
     word_error_rate: float = Field(ge=0, allow_inf_nan=False)
-    token_rtf: float = Field(ge=0, allow_inf_nan=False)
+    token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
 
     @classmethod
@@ -100,9 +100,9 @@ class SpeechEvaluationSummary(BaseModel):
     reference_word_count: int = Field(gt=0)
     word_error_count: int = Field(ge=0)
     word_error_rate: float = Field(ge=0, allow_inf_nan=False)
-    mean_token_rtf: float = Field(ge=0, allow_inf_nan=False)
-    p50_token_rtf: float = Field(ge=0, allow_inf_nan=False)
-    p95_token_rtf: float = Field(ge=0, allow_inf_nan=False)
+    mean_token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    p50_token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    p95_token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     mean_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     p50_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     p95_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
@@ -198,7 +198,7 @@ class SpeechComparisonRunner:
                 insertions=score.insertions,
                 reference_word_count=score.reference_word_count,
                 word_error_rate=score.value,
-                token_rtf=_required_metric(artifact, "token_rtf"),
+                token_rtf=_optional_metric(artifact, "token_rtf"),
                 end_to_end_rtf=_required_metric(artifact, "end_to_end_rtf"),
             )
             record.write(record_path)
@@ -282,6 +282,10 @@ def _required_metric(artifact: GenerationArtifact, name: str) -> float:
     return value
 
 
+def _optional_metric(artifact: GenerationArtifact, name: str) -> float | None:
+    return _required_metric(artifact, name) if name in artifact.metrics else None
+
+
 def _validate_seeds(seeds: Sequence[int]) -> tuple[int, ...]:
     resolved = tuple(dict.fromkeys(seeds))
     if not resolved:
@@ -307,7 +311,9 @@ def _summarize(
     word_error_count = sum(
         record.substitutions + record.deletions + record.insertions for record in records
     )
-    token_rtfs = tuple(record.token_rtf for record in records)
+    token_rtfs = tuple(record.token_rtf for record in records if record.token_rtf is not None)
+    if token_rtfs and len(token_rtfs) != len(records):
+        raise ValueError("token RTF must be present for every record or omitted for every record")
     end_to_end_rtfs = tuple(record.end_to_end_rtf for record in records)
     return SpeechEvaluationSummary(
         manifest_digest=manifest.digest,
@@ -320,9 +326,9 @@ def _summarize(
         reference_word_count=reference_word_count,
         word_error_count=word_error_count,
         word_error_rate=word_error_count / reference_word_count,
-        mean_token_rtf=statistics.fmean(token_rtfs),
-        p50_token_rtf=_nearest_rank_percentile(token_rtfs, 0.50),
-        p95_token_rtf=_nearest_rank_percentile(token_rtfs, 0.95),
+        mean_token_rtf=statistics.fmean(token_rtfs) if token_rtfs else None,
+        p50_token_rtf=_nearest_rank_percentile(token_rtfs, 0.50) if token_rtfs else None,
+        p95_token_rtf=_nearest_rank_percentile(token_rtfs, 0.95) if token_rtfs else None,
         mean_end_to_end_rtf=statistics.fmean(end_to_end_rtfs),
         p50_end_to_end_rtf=_nearest_rank_percentile(end_to_end_rtfs, 0.50),
         p95_end_to_end_rtf=_nearest_rank_percentile(end_to_end_rtfs, 0.95),

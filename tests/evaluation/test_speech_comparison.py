@@ -19,8 +19,9 @@ class FixtureGenerator:
     checkpoint_digest = "checkpoint-sha"
     checkpoint_step = 100_000
 
-    def __init__(self) -> None:
+    def __init__(self, *, report_token_rtf: bool = True) -> None:
         self.generated: list[tuple[str, int]] = []
+        self.report_token_rtf = report_token_rtf
 
     def generate(
         self,
@@ -41,7 +42,10 @@ class FixtureGenerator:
             recipe_digest=self.recipe_digest,
             checkpoint_digest=self.checkpoint_digest,
             audio_path=output_audio_path,
-            metrics={"token_rtf": seed / 100, "end_to_end_rtf": seed / 50},
+            metrics={
+                **({"token_rtf": seed / 100} if self.report_token_rtf else {}),
+                "end_to_end_rtf": seed / 50,
+            },
         )
         artifact.write(output_audio_path.with_name(f"{output_audio_path.stem}.artifact.json"))
         return artifact
@@ -124,3 +128,17 @@ def test_comparison_runner_generates_scores_summarizes_and_resumes(tmp_path: Pat
     assert resumed == summary
     assert resumed_generator.generated == []
     assert resumed_transcriber.transcribed == ()
+
+
+def test_comparison_runner_allows_backends_without_token_stage_timings(tmp_path: Path) -> None:
+    manifest = _manifest(tmp_path)
+    summary = SpeechComparisonRunner(
+        FixtureGenerator(report_token_rtf=False),
+        FixtureTranscriber(("The morning light filled the quiet room.",)),
+        tmp_path / "evaluation",
+        transcription_batch_size=4,
+    ).run(manifest, seeds=(7,))
+
+    assert summary.mean_token_rtf is None
+    assert summary.p50_token_rtf is None
+    assert summary.p95_token_rtf is None

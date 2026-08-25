@@ -125,13 +125,14 @@ class WandbSpeechEvaluationObserver:
             "evaluation/wer": summary.word_error_rate,
             "evaluation/word_errors": summary.word_error_count,
             "evaluation/reference_words": summary.reference_word_count,
-            "evaluation/mean_token_rtf": summary.mean_token_rtf,
-            "evaluation/p50_token_rtf": summary.p50_token_rtf,
-            "evaluation/p95_token_rtf": summary.p95_token_rtf,
             "evaluation/mean_end_to_end_rtf": summary.mean_end_to_end_rtf,
             "evaluation/p50_end_to_end_rtf": summary.p50_end_to_end_rtf,
             "evaluation/p95_end_to_end_rtf": summary.p95_end_to_end_rtf,
         }
+        if summary.mean_token_rtf is not None:
+            payload["evaluation/mean_token_rtf"] = summary.mean_token_rtf
+            payload["evaluation/p50_token_rtf"] = summary.p50_token_rtf
+            payload["evaluation/p95_token_rtf"] = summary.p95_token_rtf
         if self._table is not None:
             payload["evaluation/samples"] = self._table
         self._run.log(payload)
