@@ -63,6 +63,7 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
         checkpoint_step=100_000,
         seeds=(7,),
         output_directory=tmp_path,
+        include_sample_table=True,
     )
     audio_path = tmp_path / "sample.wav"
     audio_path.write_bytes(b"waveform")

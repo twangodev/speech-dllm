@@ -560,7 +560,14 @@ def evaluate_speech(
     ] = False,
     wandb_enabled: Annotated[
         bool,
-        typer.Option("--wandb/--no-wandb", help="Mirror the local evaluation table to W&B."),
+        typer.Option("--wandb/--no-wandb", help="Mirror aggregate evaluation metrics to W&B."),
+    ] = False,
+    wandb_audio: Annotated[
+        bool,
+        typer.Option(
+            "--wandb-audio/--no-wandb-audio",
+            help="Publish sample text and audio in addition to aggregate metrics.",
+        ),
     ] = False,
     device: Annotated[str, typer.Option(help="PyTorch generation device.")] = "cuda",
     asr_device: Annotated[str, typer.Option(help="PyTorch Whisper device.")] = "cuda",
@@ -581,6 +588,8 @@ def evaluate_speech(
 
     import torch
 
+    if wandb_audio and not wandb_enabled:
+        raise typer.BadParameter("--wandb-audio requires --wandb", param_hint="wandb_audio")
     resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
     if sampling_steps is not None:
         resolved = with_sampling_steps(resolved, sampling_steps)
@@ -608,6 +617,7 @@ def evaluate_speech(
             checkpoint_step=generator.checkpoint_step,
             seeds=selected_seeds,
             output_directory=output_directory,
+            include_sample_table=wandb_audio,
         )
         if wandb_enabled
         else None

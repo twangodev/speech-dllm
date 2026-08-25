@@ -18,9 +18,14 @@ from speech_dllm.training.wandb_tracking import WandbUnavailableError
 
 
 class WandbSpeechEvaluationObserver:
-    """Accumulate a complete audio table and publish it with aggregate metrics."""
+    """Publish aggregates, with an explicitly enabled sample audio table."""
 
-    def __init__(self, run: _WandbRun, table: _WandbTable, module: _WandbModule) -> None:
+    def __init__(
+        self,
+        run: _WandbRun,
+        table: _WandbTable | None,
+        module: _WandbModule,
+    ) -> None:
         self._run = run
         self._table = table
         self._module = module
@@ -36,6 +41,7 @@ class WandbSpeechEvaluationObserver:
         checkpoint_step: int | None,
         seeds: Sequence[int],
         output_directory: str | Path,
+        include_sample_table: bool = False,
     ) -> WandbSpeechEvaluationObserver:
         settings = resolved_recipe.recipe.tracking.wandb
         if settings is None:
@@ -71,25 +77,32 @@ class WandbSpeechEvaluationObserver:
                 **identity_payload,
                 "checkpoint_step": checkpoint_step,
                 "sampling_steps": sampling_steps,
+                "include_sample_table": include_sample_table,
                 "recipe": resolved_recipe.recipe.model_dump(mode="json"),
             },
         )
-        table = module.Table(
-            columns=[
-                "sample_id",
-                "case_id",
-                "seed",
-                "target_text",
-                "hypothesis",
-                "wer",
-                "token_rtf",
-                "end_to_end_rtf",
-                "audio",
-            ]
+        table = (
+            module.Table(
+                columns=[
+                    "sample_id",
+                    "case_id",
+                    "seed",
+                    "target_text",
+                    "hypothesis",
+                    "wer",
+                    "token_rtf",
+                    "end_to_end_rtf",
+                    "audio",
+                ]
+            )
+            if include_sample_table
+            else None
         )
         return cls(run, table, module)
 
     def sample_completed(self, record: SpeechEvaluationRecord) -> None:
+        if self._table is None:
+            return
         self._table.add_data(
             record.sample_id,
             record.case_id,
@@ -107,21 +120,21 @@ class WandbSpeechEvaluationObserver:
 
     def evaluation_completed(self, summary: SpeechEvaluationSummary) -> None:
         global_step = summary.checkpoint_step or 0
-        self._run.log(
-            {
-                "global_step": global_step,
-                "evaluation/samples": self._table,
-                "evaluation/wer": summary.word_error_rate,
-                "evaluation/word_errors": summary.word_error_count,
-                "evaluation/reference_words": summary.reference_word_count,
-                "evaluation/mean_token_rtf": summary.mean_token_rtf,
-                "evaluation/p50_token_rtf": summary.p50_token_rtf,
-                "evaluation/p95_token_rtf": summary.p95_token_rtf,
-                "evaluation/mean_end_to_end_rtf": summary.mean_end_to_end_rtf,
-                "evaluation/p50_end_to_end_rtf": summary.p50_end_to_end_rtf,
-                "evaluation/p95_end_to_end_rtf": summary.p95_end_to_end_rtf,
-            }
-        )
+        payload: dict[str, object] = {
+            "global_step": global_step,
+            "evaluation/wer": summary.word_error_rate,
+            "evaluation/word_errors": summary.word_error_count,
+            "evaluation/reference_words": summary.reference_word_count,
+            "evaluation/mean_token_rtf": summary.mean_token_rtf,
+            "evaluation/p50_token_rtf": summary.p50_token_rtf,
+            "evaluation/p95_token_rtf": summary.p95_token_rtf,
+            "evaluation/mean_end_to_end_rtf": summary.mean_end_to_end_rtf,
+            "evaluation/p50_end_to_end_rtf": summary.p50_end_to_end_rtf,
+            "evaluation/p95_end_to_end_rtf": summary.p95_end_to_end_rtf,
+        }
+        if self._table is not None:
+            payload["evaluation/samples"] = self._table
+        self._run.log(payload)
 
     def finish(self, *, exit_code: int = 0) -> None:
         if self._finished:
