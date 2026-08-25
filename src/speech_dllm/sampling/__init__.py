@@ -5,6 +5,7 @@ from speech_dllm.sampling.denoising_transition import (
     HighestConfidenceTokenTransition,
     TransitionResult,
 )
+from speech_dllm.sampling.factory import sampler_from_recipe
 from speech_dllm.sampling.iterative_masked_sampler import IterativeMaskedSampler
 from speech_dllm.sampling.reveal_schedule import (
     CosineRevealSchedule,
@@ -48,4 +49,5 @@ __all__ = [
     "TokenConfidence",
     "TokenProposal",
     "TransitionResult",
+    "sampler_from_recipe",
 ]
