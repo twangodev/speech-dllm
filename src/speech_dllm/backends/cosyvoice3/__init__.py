@@ -11,6 +11,7 @@ from speech_dllm.backends.cosyvoice3.inference_frontend import (
     CosyVoice3PreparedConditioning,
 )
 from speech_dllm.backends.cosyvoice3.inference_runner import (
+    CosyVoice3InferenceSession,
     CosyVoice3SampleResult,
     run_cosyvoice3_sample,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "CosyVoice3Denoiser",
     "CosyVoice3InferenceFrontend",
     "CosyVoice3InferenceInput",
+    "CosyVoice3InferenceSession",
     "CosyVoice3ModelSnapshot",
     "CosyVoice3PreparedConditioning",
     "CosyVoice3RenderConditioning",
