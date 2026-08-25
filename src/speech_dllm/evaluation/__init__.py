@@ -1,4 +1,4 @@
-"""Evaluation artifacts and dependency-free research metrics."""
+"""Evaluation artifacts, metrics, and optional model-backed evaluators."""
 
 from speech_dllm.evaluation.artifacts import (
     ArtifactStatus,
@@ -17,6 +17,11 @@ from speech_dllm.evaluation.token_metrics import (
     length_error,
     masked_token_recovery,
 )
+from speech_dllm.evaluation.whisper import WhisperLargeV3Transcriber
+from speech_dllm.evaluation.word_error_rate import (
+    WordErrorRate,
+    seed_tts_english_word_error_rate,
+)
 
 __all__ = [
     "ArtifactEvaluator",
@@ -32,6 +37,9 @@ __all__ = [
     "LatencyMetrics",
     "LengthError",
     "MaskedTokenRecovery",
+    "WhisperLargeV3Transcriber",
+    "WordErrorRate",
     "length_error",
     "masked_token_recovery",
+    "seed_tts_english_word_error_rate",
 ]

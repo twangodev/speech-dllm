@@ -1,0 +1,90 @@
+"""Pinned local Whisper transcription for paper-compatible TTS evaluation."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import torch
+
+
+class WhisperLargeV3Transcriber:
+    """Keep one local Whisper model resident and transcribe ordered audio batches."""
+
+    def __init__(
+        self,
+        model_directory: str | Path,
+        *,
+        device: str | torch.device = "cuda",
+        dtype: torch.dtype = torch.float32,
+    ) -> None:
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        self.model_directory = Path(model_directory).expanduser().resolve()
+        if not self.model_directory.is_dir():
+            raise FileNotFoundError(f"Whisper model directory is missing: {self.model_directory}")
+        self.device = torch.device(device)
+        if self.device.type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested but torch.cuda.is_available() is false")
+        self.dtype = dtype
+        self.processor: Any = WhisperProcessor.from_pretrained(
+            self.model_directory,
+            local_files_only=True,
+        )
+        model: Any = WhisperForConditionalGeneration.from_pretrained(
+            self.model_directory,
+            torch_dtype=dtype,
+            low_cpu_mem_usage=True,
+            use_safetensors=True,
+            local_files_only=True,
+        )
+        self.model: Any = model.to(self.device)
+        self.model.eval()
+
+    @torch.inference_mode()
+    def transcribe(
+        self,
+        audio_paths: Sequence[str | Path],
+        *,
+        batch_size: int = 8,
+    ) -> tuple[str, ...]:
+        if not audio_paths:
+            return ()
+        if batch_size <= 0:
+            raise ValueError("Whisper batch_size must be positive")
+        resolved_paths = tuple(Path(path).expanduser().resolve() for path in audio_paths)
+        missing = tuple(path for path in resolved_paths if not path.is_file())
+        if missing:
+            raise FileNotFoundError(f"audio paths are missing: {[str(path) for path in missing]}")
+
+        forced_decoder_ids = self.processor.get_decoder_prompt_ids(
+            language="english",
+            task="transcribe",
+        )
+        transcripts: list[str] = []
+        for offset in range(0, len(resolved_paths), batch_size):
+            batch_paths = resolved_paths[offset : offset + batch_size]
+            waveforms = [_load_16khz_audio(path) for path in batch_paths]
+            features = self.processor(
+                waveforms,
+                sampling_rate=16_000,
+                return_tensors="pt",
+            ).input_features.to(device=self.device, dtype=self.dtype)
+            predicted_ids = self.model.generate(
+                features,
+                forced_decoder_ids=forced_decoder_ids,
+            )
+            transcripts.extend(self.processor.batch_decode(predicted_ids, skip_special_tokens=True))
+        return tuple(transcripts)
+
+
+def _load_16khz_audio(path: Path) -> Any:
+    import soundfile
+    from scipy import signal
+
+    audio, sample_rate_hz = soundfile.read(path, always_2d=True, dtype="float32")
+    waveform = audio.mean(axis=1)
+    if sample_rate_hz != 16_000:
+        waveform = signal.resample(waveform, int(len(waveform) * 16_000 / sample_rate_hz))
+    return waveform

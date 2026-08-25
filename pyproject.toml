@@ -32,6 +32,10 @@ data = [
 ]
 evaluation = [
     "jiwer>=3.1,<5",
+    "scipy>=1.14,<2",
+    "soundfile>=0.13,<1",
+    "transformers>=4.51,<5",
+    "zhon>=2,<3",
 ]
 dev = [
     "hypothesis>=6.120,<7",
