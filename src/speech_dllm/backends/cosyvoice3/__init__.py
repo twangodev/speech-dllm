@@ -1,6 +1,7 @@
 """CosyVoice 3 integration for semantic speech-token diffusion."""
 
 from speech_dllm.backends.cosyvoice3.autoregressive_generator import (
+    COSYVOICE3_AUTOREGRESSIVE_SEED,
     CosyVoice3AutoregressiveGenerator,
 )
 from speech_dllm.backends.cosyvoice3.backend import CosyVoice3Backend
@@ -40,6 +41,7 @@ from speech_dllm.backends.cosyvoice3.training_runner import (
 )
 
 __all__ = [
+    "COSYVOICE3_AUTOREGRESSIVE_SEED",
     "COSYVOICE3_LAYOUT",
     "TOKENIZER_FILENAME",
     "CosyVoice3AutoregressiveGenerator",

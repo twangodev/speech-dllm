@@ -26,6 +26,8 @@ from speech_dllm.evaluation.artifacts import (
 from speech_dllm.evaluation.speech_manifest import SpeechEvaluationCase
 from speech_dllm.experiments import ResolvedRecipe
 
+COSYVOICE3_AUTOREGRESSIVE_SEED = 1986
+
 
 @dataclass(frozen=True, slots=True)
 class CosyVoice3AutoregressiveGenerator:
