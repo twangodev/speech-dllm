@@ -67,6 +67,21 @@ class FixtureTranscriber:
         return self.hypotheses
 
 
+class FixtureSpeakerSimilarityScorer:
+    model_digest = "speaker-model-sha"
+
+    def __init__(self) -> None:
+        self.scored: list[tuple[Path, Path]] = []
+
+    def score(
+        self,
+        reference_audio_path: str | Path,
+        synthesized_audio_path: str | Path,
+    ) -> float:
+        self.scored.append((Path(reference_audio_path), Path(synthesized_audio_path)))
+        return 0.75
+
+
 def _manifest(tmp_path: Path) -> SpeechEvaluationManifest:
     prompt_path = tmp_path / "prompt.wav"
     prompt_path.write_bytes(b"prompt waveform")
@@ -142,3 +157,33 @@ def test_comparison_runner_allows_backends_without_token_stage_timings(tmp_path:
     assert summary.mean_token_rtf is None
     assert summary.p50_token_rtf is None
     assert summary.p95_token_rtf is None
+
+
+def test_comparison_runner_enriches_existing_records_with_speaker_similarity(
+    tmp_path: Path,
+) -> None:
+    manifest = _manifest(tmp_path)
+    output_directory = tmp_path / "evaluation"
+    SpeechComparisonRunner(
+        FixtureGenerator(),
+        FixtureTranscriber(("The morning light filled the quiet room.",)),
+        output_directory,
+        transcription_batch_size=4,
+    ).run(manifest, seeds=(7,))
+    scorer = FixtureSpeakerSimilarityScorer()
+
+    summary = SpeechComparisonRunner(
+        FixtureGenerator(),
+        FixtureTranscriber(()),
+        output_directory,
+        transcription_batch_size=4,
+        speaker_similarity_scorer=scorer,
+    ).run(manifest, seeds=(7,))
+
+    assert len(scorer.scored) == 1
+    assert summary.mean_speaker_similarity == 0.75
+    assert summary.p50_speaker_similarity == 0.75
+    assert summary.p95_speaker_similarity == 0.75
+    assert summary.speaker_similarity_model_digest == "speaker-model-sha"
+    record = next((output_directory / "records").glob("*.json"))
+    assert json.loads(record.read_text(encoding="utf-8"))["speaker_similarity"] == 0.75

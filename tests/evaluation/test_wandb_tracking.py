@@ -89,6 +89,8 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
             word_error_rate=0,
             token_rtf=0.15,
             end_to_end_rtf=0.27,
+            speaker_similarity=0.75,
+            speaker_similarity_model_digest="speaker-model-sha",
         )
     )
     observer.evaluation_completed(
@@ -109,6 +111,10 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
             mean_end_to_end_rtf=0.27,
             p50_end_to_end_rtf=0.27,
             p95_end_to_end_rtf=0.27,
+            speaker_similarity_model_digest="speaker-model-sha",
+            mean_speaker_similarity=0.75,
+            p50_speaker_similarity=0.75,
+            p95_speaker_similarity=0.75,
         )
     )
     observer.finish()
@@ -120,4 +126,5 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
     assert fake_wandb.table is not None
     assert len(fake_wandb.table.rows) == 1
     assert fake_wandb.run.logged[0]["evaluation/wer"] == 0
+    assert fake_wandb.run.logged[0]["evaluation/mean_speaker_similarity"] == 0.75
     assert fake_wandb.run.finished_with == 0

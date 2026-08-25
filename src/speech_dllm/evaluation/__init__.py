@@ -16,6 +16,7 @@ from speech_dllm.evaluation.seed_tts import (
     SeedTtsManifestMaterialization,
 )
 from speech_dllm.evaluation.speech_comparison import (
+    SpeakerSimilarityScorer,
     SpeechComparisonRunner,
     SpeechEvaluationObserver,
     SpeechEvaluationRecord,
@@ -62,6 +63,7 @@ __all__ = [
     "MaskedTokenRecovery",
     "SeedTtsEvaluationSet",
     "SeedTtsManifestMaterialization",
+    "SpeakerSimilarityScorer",
     "SpeechComparisonRunner",
     "SpeechEvaluationCase",
     "SpeechEvaluationManifest",

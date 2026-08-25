@@ -101,6 +101,7 @@ class WandbSpeechEvaluationObserver:
                     "wer",
                     "token_rtf",
                     "end_to_end_rtf",
+                    "speaker_similarity",
                     "audio",
                 ]
             )
@@ -121,6 +122,7 @@ class WandbSpeechEvaluationObserver:
             record.word_error_rate,
             record.token_rtf,
             record.end_to_end_rtf,
+            record.speaker_similarity,
             self._module.Audio(
                 str(record.audio_path),
                 caption=f"{record.case_id} seed={record.seed}: {record.hypothesis}",
@@ -142,6 +144,10 @@ class WandbSpeechEvaluationObserver:
             payload["evaluation/mean_token_rtf"] = summary.mean_token_rtf
             payload["evaluation/p50_token_rtf"] = summary.p50_token_rtf
             payload["evaluation/p95_token_rtf"] = summary.p95_token_rtf
+        if summary.mean_speaker_similarity is not None:
+            payload["evaluation/mean_speaker_similarity"] = summary.mean_speaker_similarity
+            payload["evaluation/p50_speaker_similarity"] = summary.p50_speaker_similarity
+            payload["evaluation/p95_speaker_similarity"] = summary.p95_speaker_similarity
         if self._table is not None:
             payload["evaluation/samples"] = self._table
         self._run.log(payload)

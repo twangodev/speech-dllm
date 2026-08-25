@@ -47,6 +47,17 @@ class SpeechTranscriber(Protocol):
     ) -> tuple[str, ...]: ...
 
 
+class SpeakerSimilarityScorer(Protocol):
+    @property
+    def model_digest(self) -> str: ...
+
+    def score(
+        self,
+        reference_audio_path: str | Path,
+        synthesized_audio_path: str | Path,
+    ) -> float: ...
+
+
 class SpeechEvaluationObserver(Protocol):
     def sample_completed(self, record: SpeechEvaluationRecord) -> None: ...
 
@@ -76,6 +87,8 @@ class SpeechEvaluationRecord(BaseModel):
     word_error_rate: float = Field(ge=0, allow_inf_nan=False)
     token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
+    speaker_similarity: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+    speaker_similarity_model_digest: str | None = Field(default=None, min_length=1)
 
     @classmethod
     def read(cls, path: str | Path) -> SpeechEvaluationRecord:
@@ -106,6 +119,25 @@ class SpeechEvaluationSummary(BaseModel):
     mean_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     p50_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     p95_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
+    speaker_similarity_model_digest: str | None = Field(default=None, min_length=1)
+    mean_speaker_similarity: float | None = Field(
+        default=None,
+        ge=-1,
+        le=1,
+        allow_inf_nan=False,
+    )
+    p50_speaker_similarity: float | None = Field(
+        default=None,
+        ge=-1,
+        le=1,
+        allow_inf_nan=False,
+    )
+    p95_speaker_similarity: float | None = Field(
+        default=None,
+        ge=-1,
+        le=1,
+        allow_inf_nan=False,
+    )
 
     def write(self, path: str | Path) -> None:
         write_json_atomically(path, self.model_dump(mode="json"))
@@ -121,6 +153,7 @@ class SpeechComparisonRunner:
         output_directory: str | Path,
         *,
         transcription_batch_size: int = 8,
+        speaker_similarity_scorer: SpeakerSimilarityScorer | None = None,
         observers: Sequence[SpeechEvaluationObserver] = (),
     ) -> None:
         if transcription_batch_size <= 0:
@@ -129,6 +162,7 @@ class SpeechComparisonRunner:
         self.transcriber = transcriber
         self.output_directory = Path(output_directory).expanduser().resolve()
         self.transcription_batch_size = transcription_batch_size
+        self.speaker_similarity_scorer = speaker_similarity_scorer
         self.observers = tuple(observers)
 
     def run(
@@ -204,6 +238,12 @@ class SpeechComparisonRunner:
             record.write(record_path)
             completed_records.append(record)
 
+        completed_records = _score_missing_speaker_similarities(
+            completed_records,
+            manifest=manifest,
+            records_directory=records_directory,
+            scorer=self.speaker_similarity_scorer,
+        )
         summary = _summarize(
             completed_records,
             manifest=manifest,
@@ -295,6 +335,42 @@ def _validate_seeds(seeds: Sequence[int]) -> tuple[int, ...]:
     return resolved
 
 
+def _score_missing_speaker_similarities(
+    records: Sequence[SpeechEvaluationRecord],
+    *,
+    manifest: SpeechEvaluationManifest,
+    records_directory: Path,
+    scorer: SpeakerSimilarityScorer | None,
+) -> list[SpeechEvaluationRecord]:
+    if scorer is None:
+        return list(records)
+    cases_by_id = {case.case_id: case for case in manifest.cases}
+    scored_records: list[SpeechEvaluationRecord] = []
+    for record in records:
+        if record.speaker_similarity is not None:
+            if record.speaker_similarity_model_digest != scorer.model_digest:
+                raise ValueError(
+                    "existing speaker similarity was produced by a different model"
+                )
+            scored_records.append(record)
+            continue
+        if record.speaker_similarity_model_digest is not None:
+            raise ValueError("speaker similarity model digest exists without a score")
+        case = cases_by_id[record.case_id]
+        similarity = float(scorer.score(case.prompt_audio_path, record.audio_path))
+        if not math.isfinite(similarity) or not -1 <= similarity <= 1:
+            raise ValueError("speaker similarity must be finite and within [-1, 1]")
+        scored = record.model_copy(
+            update={
+                "speaker_similarity": similarity,
+                "speaker_similarity_model_digest": scorer.model_digest,
+            }
+        )
+        scored.write(records_directory / f"{record.sample_id}.json")
+        scored_records.append(scored)
+    return scored_records
+
+
 def _summarize(
     records: Sequence[SpeechEvaluationRecord],
     *,
@@ -315,6 +391,25 @@ def _summarize(
     if token_rtfs and len(token_rtfs) != len(records):
         raise ValueError("token RTF must be present for every record or omitted for every record")
     end_to_end_rtfs = tuple(record.end_to_end_rtf for record in records)
+    speaker_similarities = tuple(
+        record.speaker_similarity
+        for record in records
+        if record.speaker_similarity is not None
+    )
+    if speaker_similarities and len(speaker_similarities) != len(records):
+        raise ValueError(
+            "speaker similarity must be present for every record or omitted for every record"
+        )
+    similarity_model_digests = {
+        record.speaker_similarity_model_digest
+        for record in records
+        if record.speaker_similarity_model_digest is not None
+    }
+    if len(similarity_model_digests) > 1:
+        raise ValueError("speaker similarity records were produced by different models")
+    similarity_model_digest = next(iter(similarity_model_digests), None)
+    if bool(speaker_similarities) != bool(similarity_model_digest):
+        raise ValueError("speaker similarity scores and model identity must be recorded together")
     return SpeechEvaluationSummary(
         manifest_digest=manifest.digest,
         recipe_digest=generator.recipe_digest,
@@ -332,6 +427,20 @@ def _summarize(
         mean_end_to_end_rtf=statistics.fmean(end_to_end_rtfs),
         p50_end_to_end_rtf=_nearest_rank_percentile(end_to_end_rtfs, 0.50),
         p95_end_to_end_rtf=_nearest_rank_percentile(end_to_end_rtfs, 0.95),
+        speaker_similarity_model_digest=similarity_model_digest,
+        mean_speaker_similarity=(
+            statistics.fmean(speaker_similarities) if speaker_similarities else None
+        ),
+        p50_speaker_similarity=(
+            _nearest_rank_percentile(speaker_similarities, 0.50)
+            if speaker_similarities
+            else None
+        ),
+        p95_speaker_similarity=(
+            _nearest_rank_percentile(speaker_similarities, 0.95)
+            if speaker_similarities
+            else None
+        ),
     )
 
 
