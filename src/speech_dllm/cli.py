@@ -32,7 +32,7 @@ from speech_dllm.data.corpora import (
     LibriTtsCorpus,
 )
 from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parquet
-from speech_dllm.experiments.recipe_loading import load_recipe
+from speech_dllm.experiments.recipe_loading import load_recipe, with_sampling_steps
 from speech_dllm.runtime import (
     DiskSpaceCheck,
     ExecutableCheck,
@@ -407,6 +407,10 @@ def sample(
     seed: Annotated[
         int | None, typer.Option(help="Sampling seed; defaults to recipe seed.")
     ] = None,
+    sampling_steps: Annotated[
+        int | None,
+        typer.Option(min=1, help="Override diffusion steps and sample recipe identity."),
+    ] = None,
     device: Annotated[str, typer.Option(help="PyTorch inference device.")] = "cuda",
     source_directory: Annotated[
         Path,
@@ -420,6 +424,8 @@ def sample(
     """Generate one traceable sample from a trained diffusion checkpoint."""
 
     resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
+    if sampling_steps is not None:
+        resolved = with_sampling_steps(resolved, sampling_steps)
     result = run_cosyvoice3_sample(
         resolved,
         checkpoint_directory=checkpoint_directory,

@@ -11,6 +11,7 @@ from speech_dllm.experiments.recipe_loading import (
     RecipeCapabilityError,
     RecipeValidationIssue,
     load_recipe,
+    with_sampling_steps,
 )
 
 
@@ -70,6 +71,21 @@ def test_explicit_inheritance_merges_mappings_and_replaces_lists(tmp_path) -> No
     assert resolved.recipe.sampling.proposal.top_p == 0.8
     assert resolved.source_paths == (base_path.resolve(), child_path.resolve())
     assert len(resolved.digest) == 64
+
+
+def test_sampling_step_override_changes_canonical_identity(tmp_path: Path) -> None:
+    recipe_path = tmp_path / "recipe.yaml"
+    _write_yaml(recipe_path, _base_recipe())
+    resolved = load_recipe(recipe_path)
+
+    overridden = with_sampling_steps(resolved, 8)
+
+    assert overridden.recipe.sampling.steps == 8
+    assert overridden.digest != resolved.digest
+    assert overridden.source_paths == resolved.source_paths
+
+    with pytest.raises(ValueError, match="positive"):
+        with_sampling_steps(resolved, 0)
 
 
 def test_inheritance_cycle_is_rejected(tmp_path) -> None:

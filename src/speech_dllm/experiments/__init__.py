@@ -33,6 +33,7 @@ from speech_dllm.experiments.recipe_loading import (
     ResolvedRecipe,
     load_recipe,
     with_max_steps,
+    with_sampling_steps,
 )
 
 __all__ = [
@@ -63,5 +64,6 @@ __all__ = [
     "capture_git_state",
     "load_recipe",
     "with_max_steps",
+    "with_sampling_steps",
     "write_provenance",
 ]

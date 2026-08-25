@@ -60,6 +60,16 @@ def with_max_steps(resolved: ResolvedRecipe, max_steps: int) -> ResolvedRecipe:
     return _resolved_recipe(recipe, resolved.source_paths)
 
 
+def with_sampling_steps(resolved: ResolvedRecipe, sampling_steps: int) -> ResolvedRecipe:
+    """Materialize an inference-step choice into the canonical sample identity."""
+
+    if sampling_steps <= 0:
+        raise ValueError("sampling_steps must be positive")
+    sampling = resolved.recipe.sampling.model_copy(update={"steps": sampling_steps})
+    recipe = resolved.recipe.model_copy(update={"sampling": sampling})
+    return _resolved_recipe(recipe, resolved.source_paths)
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
     pass
 

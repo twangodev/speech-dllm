@@ -37,7 +37,8 @@ def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Pa
     output = tmp_path / "sample.wav"
     observed: dict[str, object] = {}
 
-    def run_sample(resolved: object, **kwargs: object) -> SimpleNamespace:
+    def run_sample(resolved: Any, **kwargs: object) -> SimpleNamespace:
+        observed["sampling_steps"] = resolved.recipe.sampling.steps
         observed.update(kwargs)
         artifact = GenerationArtifact(
             case=EvaluationCase(case_id="sample", target_utterance_id="sample"),
@@ -71,6 +72,8 @@ def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Pa
             "Generated sentence.",
             "--output",
             str(output),
+            "--sampling-steps",
+            "8",
         ],
     )
 
@@ -78,4 +81,5 @@ def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Pa
     assert observed["checkpoint_directory"] == checkpoint_directory
     assert observed["prompt_text"] == "Prompt transcript."
     assert observed["target_text"] == "Generated sentence."
+    assert observed["sampling_steps"] == 8
     assert '"checkpoint_step": 100000' in result.output
