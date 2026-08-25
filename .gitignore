@@ -217,6 +217,7 @@ runs/
 artifacts/
 checkpoints/
 token-cache/
+scratch/
 *.partial
 
 # Marimo
