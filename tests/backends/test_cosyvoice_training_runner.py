@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import torch
 from torch import nn
 
 from speech_dllm.backends.cosyvoice3.training_runner import _enable_gradient_checkpointing
+from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
 
 
 class CheckpointableModule(nn.Module):
@@ -20,3 +22,7 @@ def test_gradient_checkpointing_finds_the_adapted_transformer() -> None:
     _enable_gradient_checkpointing(model)
 
     assert model[1].enabled
+
+
+def test_mixed_precision_training_keeps_optimizer_parameters_in_fp32() -> None:
+    assert CosyVoice3TrainingSettings().parameter_dtype is torch.float32

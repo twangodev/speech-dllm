@@ -118,7 +118,11 @@ class CosyVoice3InferenceSession:
                 local_convolution_dropout=local_convolution.dropout,
             ),
             device=selected_device,
-            dtype=torch.bfloat16 if recipe.optimization.precision == "bf16" else torch.float32,
+            parameter_dtype=(
+                torch.bfloat16
+                if recipe.optimization.precision == "bf16"
+                else torch.float32
+            ),
         )
         denoiser_module = cast(nn.Module, loaded.backend.denoiser)
         checkpoint_store = TrainingCheckpointStore(checkpoint_path.parent)

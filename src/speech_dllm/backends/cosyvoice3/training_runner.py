@@ -225,7 +225,7 @@ def run_cosyvoice3_training(
                 local_convolution_dropout=local_convolution.dropout,
             ),
             device=selected_device,
-            dtype=(torch.bfloat16 if recipe.optimization.precision == "bf16" else torch.float32),
+            parameter_dtype=settings.parameter_dtype,
         )
         model = cast(nn.Module, loaded.backend.denoiser)
         if recipe.optimization.gradient_checkpointing:

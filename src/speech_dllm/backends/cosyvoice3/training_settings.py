@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+import torch
 from pydantic import BaseModel, ConfigDict, Field
 
 from speech_dllm.experiments import ExperimentRecipe
@@ -42,3 +43,9 @@ class CosyVoice3TrainingSettings(BaseModel):
                 f"gradient_accumulation_steps({self.gradient_accumulation_steps}) = {actual}, "
                 f"recipe declares {effective_batch_size}"
             )
+
+    @property
+    def parameter_dtype(self) -> torch.dtype:
+        """Keep optimizer parameters in FP32 while the runtime autocasts compute."""
+
+        return torch.float32

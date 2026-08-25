@@ -72,7 +72,7 @@ def load_cosyvoice3_delta_backend(
     model_directory: Path,
     adaptation: DeltaAdaptationPlan,
     device: torch.device,
-    dtype: torch.dtype = torch.bfloat16,
+    parameter_dtype: torch.dtype = torch.float32,
 ) -> LoadedCosyVoice3Backend:
     """Load a local pinned checkpoint; this function never downloads mutable model state."""
 
@@ -99,7 +99,7 @@ def load_cosyvoice3_delta_backend(
         hidden_size=language_model.llm_output_size,
         adaptation=adaptation,
     )
-    language_model.to(device=device, dtype=dtype)
+    language_model.to(device=device, dtype=parameter_dtype)
 
     def tokenize_text(text: str) -> list[int]:
         return list(
@@ -147,7 +147,7 @@ def load_cosyvoice3_delta_inference_backend(
     model_directory: Path,
     adaptation: DeltaAdaptationPlan,
     device: torch.device,
-    dtype: torch.dtype = torch.bfloat16,
+    parameter_dtype: torch.dtype = torch.bfloat16,
 ) -> LoadedCosyVoice3InferenceBackend:
     """Compose DELTA inference with prompt features but no mutable text normalization."""
 
@@ -156,7 +156,7 @@ def load_cosyvoice3_delta_inference_backend(
         model_directory=model_directory,
         adaptation=adaptation,
         device=device,
-        dtype=dtype,
+        parameter_dtype=parameter_dtype,
     )
     configuration = _load_configuration(model_directory)
     speaker_embedding_session = _load_speaker_embedding_session(model_directory)
