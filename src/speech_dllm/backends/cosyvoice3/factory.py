@@ -14,6 +14,7 @@ from speech_dllm.backends.cosyvoice3.conditioning_encoder import (
     CosyVoice3ConditioningEncoder,
 )
 from speech_dllm.backends.cosyvoice3.flow_renderer import CosyVoice3FlowRenderer
+from speech_dllm.backends.cosyvoice3.inference_frontend import CosyVoice3InferenceFrontend
 from speech_dllm.backends.cosyvoice3.lattice_completer import IdentityLatticeCompleter
 from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
 from speech_dllm.backends.cosyvoice3.speech_codec import CosyVoice3SpeechCodec
@@ -38,6 +39,13 @@ class DeltaAdaptationPlan:
 @dataclass(frozen=True, slots=True)
 class LoadedCosyVoice3Backend:
     backend: CosyVoice3Backend
+    native_runtime: Any
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedCosyVoice3InferenceBackend:
+    backend: CosyVoice3Backend
+    inference_frontend: CosyVoice3InferenceFrontend
     native_runtime: Any
 
 
@@ -133,6 +141,68 @@ def load_cosyvoice3_delta_backend(
     return LoadedCosyVoice3Backend(backend=backend, native_runtime=runtime)
 
 
+def load_cosyvoice3_delta_inference_backend(
+    *,
+    source: CosyVoiceSourceCheckout,
+    model_directory: Path,
+    adaptation: DeltaAdaptationPlan,
+    device: torch.device,
+    dtype: torch.dtype = torch.bfloat16,
+) -> LoadedCosyVoice3InferenceBackend:
+    """Compose DELTA inference with prompt features but no mutable text normalization."""
+
+    loaded = load_cosyvoice3_delta_backend(
+        source=source,
+        model_directory=model_directory,
+        adaptation=adaptation,
+        device=device,
+        dtype=dtype,
+    )
+    configuration = _load_configuration(model_directory)
+    speaker_embedding_session = _load_speaker_embedding_session(model_directory)
+    prompt_feature_extractor = configuration["feat_extractor"]
+
+    def extract_prompt_features(waveform: torch.Tensor, sample_rate_hz: int) -> torch.Tensor:
+        import torchaudio
+
+        speech = waveform.detach().cpu().unsqueeze(0)
+        if sample_rate_hz != 24_000:
+            speech = torchaudio.functional.resample(speech, sample_rate_hz, 24_000)
+        return prompt_feature_extractor(speech).squeeze(0).transpose(0, 1)
+
+    def extract_speaker_embedding(waveform: torch.Tensor, sample_rate_hz: int) -> torch.Tensor:
+        import torchaudio
+        from torchaudio.compliance import kaldi
+
+        speech = waveform.detach().cpu().unsqueeze(0)
+        if sample_rate_hz != 16_000:
+            speech = torchaudio.functional.resample(speech, sample_rate_hz, 16_000)
+        features = kaldi.fbank(
+            speech,
+            num_mel_bins=80,
+            dither=0,
+            sample_frequency=16_000,
+        )
+        features = features - features.mean(dim=0, keepdim=True)
+        result = speaker_embedding_session.run(
+            None,
+            {speaker_embedding_session.get_inputs()[0].name: features.unsqueeze(0).numpy()},
+        )[0]
+        return torch.as_tensor(result.flatten(), dtype=torch.float32)
+
+    return LoadedCosyVoice3InferenceBackend(
+        backend=loaded.backend,
+        inference_frontend=CosyVoice3InferenceFrontend(
+            conditioning_encoder=loaded.backend.conditioning_encoder,
+            speech_codec=loaded.backend.speech_codec,
+            prompt_feature_extractor=extract_prompt_features,
+            speaker_embedding_extractor=extract_speaker_embedding,
+            device=device,
+        ),
+        native_runtime=loaded.native_runtime,
+    )
+
+
 def _load_training_runtime(
     model_directory: Path,
     device: torch.device,
@@ -141,16 +211,8 @@ def _load_training_runtime(
 
     import onnxruntime
     from cosyvoice.cli.model import CosyVoice3Model
-    from hyperpyyaml import load_hyperpyyaml
 
-    configuration_path = model_directory / "cosyvoice3.yaml"
-    with configuration_path.open(encoding="utf-8") as configuration_file:
-        configuration = load_hyperpyyaml(
-            configuration_file,
-            overrides={
-                "qwen_pretrain_path": str(model_directory / "CosyVoice-BlankEN"),
-            },
-        )
+    configuration = _load_configuration(model_directory)
 
     model = CosyVoice3Model(
         configuration["llm"],
@@ -184,6 +246,34 @@ def _load_training_runtime(
             allowed_special=configuration["allowed_special"],
             speech_tokenizer_session=speech_tokenizer_session,
         ),
+    )
+
+
+def _load_configuration(model_directory: Path) -> dict[str, Any]:
+    from hyperpyyaml import load_hyperpyyaml
+
+    configuration_path = model_directory / "cosyvoice3.yaml"
+    with configuration_path.open(encoding="utf-8") as configuration_file:
+        return dict(
+            load_hyperpyyaml(
+                configuration_file,
+                overrides={
+                    "qwen_pretrain_path": str(model_directory / "CosyVoice-BlankEN"),
+                },
+            )
+        )
+
+
+def _load_speaker_embedding_session(model_directory: Path) -> Any:
+    import onnxruntime
+
+    session_options = onnxruntime.SessionOptions()
+    session_options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+    session_options.intra_op_num_threads = 1
+    return onnxruntime.InferenceSession(
+        str(model_directory / "campplus.onnx"),
+        sess_options=session_options,
+        providers=["CPUExecutionProvider"],
     )
 
 

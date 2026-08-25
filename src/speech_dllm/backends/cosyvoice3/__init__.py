@@ -5,6 +5,11 @@ from speech_dllm.backends.cosyvoice3.conditioning import (
     CosyVoice3Conditioning,
     CosyVoice3RenderConditioning,
 )
+from speech_dllm.backends.cosyvoice3.inference_frontend import (
+    CosyVoice3InferenceFrontend,
+    CosyVoice3InferenceInput,
+    CosyVoice3PreparedConditioning,
+)
 from speech_dllm.backends.cosyvoice3.model_snapshot import (
     CosyVoice3ModelSnapshot,
     parse_hugging_face_checkpoint,
@@ -32,7 +37,10 @@ __all__ = [
     "CosyVoice3BatchSpeechTokenizer",
     "CosyVoice3Conditioning",
     "CosyVoice3Denoiser",
+    "CosyVoice3InferenceFrontend",
+    "CosyVoice3InferenceInput",
     "CosyVoice3ModelSnapshot",
+    "CosyVoice3PreparedConditioning",
     "CosyVoice3RenderConditioning",
     "CosyVoice3TokenCachePreparer",
     "CosyVoice3TrainingResult",
