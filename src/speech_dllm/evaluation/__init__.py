@@ -8,6 +8,13 @@ from speech_dllm.evaluation.artifacts import (
 )
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
 from speech_dllm.evaluation.latency import LatencyAccumulator, LatencyMetrics
+from speech_dllm.evaluation.seed_tts import (
+    SEED_TTS_ENGLISH_CASE_COUNT,
+    SEED_TTS_EVAL_REPOSITORY,
+    SEED_TTS_EVAL_REVISION,
+    SeedTtsEvaluationSet,
+    SeedTtsManifestMaterialization,
+)
 from speech_dllm.evaluation.speech_comparison import (
     SpeechComparisonRunner,
     SpeechEvaluationObserver,
@@ -37,6 +44,9 @@ from speech_dllm.evaluation.word_error_rate import (
 )
 
 __all__ = [
+    "SEED_TTS_ENGLISH_CASE_COUNT",
+    "SEED_TTS_EVAL_REPOSITORY",
+    "SEED_TTS_EVAL_REVISION",
     "ArtifactEvaluator",
     "ArtifactStatus",
     "ConfidenceCalibration",
@@ -50,6 +60,8 @@ __all__ = [
     "LatencyMetrics",
     "LengthError",
     "MaskedTokenRecovery",
+    "SeedTtsEvaluationSet",
+    "SeedTtsManifestMaterialization",
     "SpeechComparisonRunner",
     "SpeechEvaluationCase",
     "SpeechEvaluationManifest",

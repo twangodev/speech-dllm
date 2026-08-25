@@ -35,6 +35,9 @@ from speech_dllm.data.corpora import (
 )
 from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parquet
 from speech_dllm.evaluation import (
+    SEED_TTS_ENGLISH_CASE_COUNT,
+    SEED_TTS_EVAL_REVISION,
+    SeedTtsEvaluationSet,
     SpeechComparisonRunner,
     SpeechEvaluationManifest,
     WandbSpeechEvaluationObserver,
@@ -69,6 +72,8 @@ DEFAULT_DATA_ROOT = Path("/home/jding/speech-dllm-data")
 DEFAULT_COSYVOICE_ROOT = DEFAULT_DATA_ROOT / "upstreams" / "CosyVoice"
 DEFAULT_COSYVOICE_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "Fun-CosyVoice3-0.5B-2512"
 DEFAULT_WHISPER_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "whisper-large-v3"
+DEFAULT_SEED_TTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "seed-tts-eval"
+DEFAULT_SEED_TTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "seed-tts-en.jsonl"
 DEFAULT_LIBRITTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "libritts" / "LibriTTS"
 DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
 DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
@@ -183,6 +188,48 @@ def build_libritts_manifest(
                 "records": len(manifest),
                 "sha256": manifest.digest,
                 "splits": selected_splits,
+            }
+        )
+    )
+
+
+@manifest_app.command("build-seed-tts")
+def build_seed_tts_manifest(
+    dataset_root: Annotated[
+        Path,
+        typer.Option(help="Pinned extracted Seed-TTS evaluation dataset."),
+    ] = DEFAULT_SEED_TTS_ROOT,
+    output: Annotated[
+        Path,
+        typer.Option(help="Immutable speech-evaluation JSONL manifest."),
+    ] = DEFAULT_SEED_TTS_MANIFEST,
+    expected_case_count: Annotated[
+        int,
+        typer.Option(min=1, help="Exact case count required before materialization."),
+    ] = SEED_TTS_ENGLISH_CASE_COUNT,
+    source_revision: Annotated[
+        str,
+        typer.Option(help="Immutable source dataset revision recorded in provenance."),
+    ] = SEED_TTS_EVAL_REVISION,
+) -> None:
+    """Qualify and materialize the English Seed-TTS objective test set."""
+
+    result = SeedTtsEvaluationSet(
+        dataset_root,
+        expected_case_count=expected_case_count,
+        source_revision=source_revision,
+    ).materialize(output)
+    console.print_json(
+        json.dumps(
+            {
+                "path": str(result.manifest.source_path),
+                "provenance": str(result.provenance_path),
+                "cases": len(result.manifest.cases),
+                "manifest_sha256": result.manifest.digest,
+                "dataset_sha256": result.dataset_digest,
+                "prompt_audio_count": result.prompt_audio_count,
+                "reference_audio_count": result.reference_audio_count,
+                "source_revision": source_revision,
             }
         )
     )
