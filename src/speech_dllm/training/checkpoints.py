@@ -134,7 +134,43 @@ class TrainingCheckpointStore:
                 f"checkpoint component mismatch; missing={sorted(missing)}, "
                 f"unexpected={sorted(unexpected)}"
             )
+        payload = self._read_verified_payload(checkpoint_path, manifest, map_location)
+        for component_name, component in components.items():
+            component.load_state_dict(payload["components"][component_name])
+        if restore_rng:
+            restore_rng_state(payload["rng_state"])
+        return dict(payload["training_state"])
 
+    def load_selected(
+        self,
+        name: str,
+        *,
+        components: Mapping[str, Stateful],
+        map_location: str | Any = "cpu",
+    ) -> dict[str, Any]:
+        """Restore a declared component subset without restoring training RNG state."""
+
+        if not components:
+            raise ValueError("selected checkpoint components must not be empty")
+        checkpoint_path = self.root / name
+        manifest = self.read_manifest(name)
+        unexpected = set(components).difference(manifest.components)
+        if unexpected:
+            raise ValueError(
+                f"checkpoint does not declare selected components: {sorted(unexpected)}"
+            )
+
+        payload = self._read_verified_payload(checkpoint_path, manifest, map_location)
+        for component_name, component in components.items():
+            component.load_state_dict(payload["components"][component_name])
+        return dict(payload["training_state"])
+
+    @staticmethod
+    def _read_verified_payload(
+        checkpoint_path: Path,
+        manifest: CheckpointManifest,
+        map_location: str | Any,
+    ) -> Mapping[str, Any]:
         payload_path = checkpoint_path / "training-state.pt"
         actual_digest = _sha256(payload_path)
         if actual_digest != manifest.payload_sha256:
@@ -142,12 +178,7 @@ class TrainingCheckpointStore:
                 f"checkpoint payload digest mismatch: expected {manifest.payload_sha256}, "
                 f"found {actual_digest}"
             )
-        payload = _torch_load(payload_path, map_location=map_location)
-        for component_name, component in components.items():
-            component.load_state_dict(payload["components"][component_name])
-        if restore_rng:
-            restore_rng_state(payload["rng_state"])
-        return dict(payload["training_state"])
+        return cast(Mapping[str, Any], _torch_load(payload_path, map_location=map_location))
 
     def read_manifest(self, name: str) -> CheckpointManifest:
         _validate_checkpoint_name(name)

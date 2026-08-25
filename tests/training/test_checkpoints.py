@@ -60,3 +60,56 @@ def test_checkpoint_round_trip_is_immutable_and_updates_latest(tmp_path: Path) -
     assert original.value == 17
     assert restored_state == {"global_step": 1, "micro_step": 4}
     assert store.latest_name() == "step-000001"
+
+
+def test_checkpoint_can_restore_one_declared_component_for_inference(tmp_path: Path) -> None:
+    store = TrainingCheckpointStore(
+        tmp_path / "checkpoints",
+        disk_space_policy=DiskSpacePolicy(
+            minimum_free_bytes=0,
+            minimum_free_fraction=0,
+        ),
+    )
+    adaptation = IntegerState(17)
+    optimizer = IntegerState(23)
+    store.save(
+        "step-000001",
+        components={"adaptation": adaptation, "optimizer": optimizer},
+        training_state={"global_step": 1},
+    )
+    adaptation.value = 99
+    optimizer.value = 101
+
+    restored_state = store.load_selected(
+        "step-000001",
+        components={"adaptation": adaptation},
+    )
+
+    assert adaptation.value == 17
+    assert optimizer.value == 101
+    assert restored_state == {"global_step": 1}
+
+
+def test_checkpoint_rejects_an_undeclared_selected_component(tmp_path: Path) -> None:
+    store = TrainingCheckpointStore(
+        tmp_path / "checkpoints",
+        disk_space_policy=DiskSpacePolicy(
+            minimum_free_bytes=0,
+            minimum_free_fraction=0,
+        ),
+    )
+    store.save(
+        "step-000001",
+        components={"adaptation": IntegerState(17)},
+        training_state={"global_step": 1},
+    )
+
+    try:
+        store.load_selected(
+            "step-000001",
+            components={"optimizer": IntegerState(23)},
+        )
+    except ValueError as error:
+        assert "optimizer" in str(error)
+    else:
+        raise AssertionError("undeclared checkpoint components must be rejected")
