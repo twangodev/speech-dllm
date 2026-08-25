@@ -15,6 +15,13 @@ from speech_dllm.evaluation.seed_tts import (
     SeedTtsEvaluationSet,
     SeedTtsManifestMaterialization,
 )
+from speech_dllm.evaluation.seed_tts_speaker_similarity import (
+    S3PRL_WAVLM_CHECKPOINT_SHA256,
+    S3PRL_WAVLM_LOADER_REVISION,
+    SEED_TTS_EVALUATOR_REVISION,
+    WAVLM_LARGE_SV_CHECKPOINT_SHA256,
+    SeedTtsWavLmSpeakerSimilarity,
+)
 from speech_dllm.evaluation.speech_comparison import (
     SpeakerSimilarityScorer,
     SpeechComparisonRunner,
@@ -45,9 +52,13 @@ from speech_dllm.evaluation.word_error_rate import (
 )
 
 __all__ = [
+    "S3PRL_WAVLM_CHECKPOINT_SHA256",
+    "S3PRL_WAVLM_LOADER_REVISION",
     "SEED_TTS_ENGLISH_CASE_COUNT",
+    "SEED_TTS_EVALUATOR_REVISION",
     "SEED_TTS_EVAL_REPOSITORY",
     "SEED_TTS_EVAL_REVISION",
+    "WAVLM_LARGE_SV_CHECKPOINT_SHA256",
     "ArtifactEvaluator",
     "ArtifactStatus",
     "ConfidenceCalibration",
@@ -63,6 +74,7 @@ __all__ = [
     "MaskedTokenRecovery",
     "SeedTtsEvaluationSet",
     "SeedTtsManifestMaterialization",
+    "SeedTtsWavLmSpeakerSimilarity",
     "SpeakerSimilarityScorer",
     "SpeechComparisonRunner",
     "SpeechEvaluationCase",
