@@ -1,0 +1,159 @@
+"""Optional W&B mirror for locally authoritative speech comparisons."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Protocol, cast
+
+from speech_dllm.evaluation.speech_comparison import (
+    SpeechEvaluationRecord,
+    SpeechEvaluationSummary,
+)
+from speech_dllm.experiments import ResolvedRecipe
+from speech_dllm.training.wandb_tracking import WandbUnavailableError
+
+
+class WandbSpeechEvaluationObserver:
+    """Accumulate a complete audio table and publish it with aggregate metrics."""
+
+    def __init__(self, run: _WandbRun, table: _WandbTable, module: _WandbModule) -> None:
+        self._run = run
+        self._table = table
+        self._module = module
+        self._finished = False
+
+    @classmethod
+    def initialize(
+        cls,
+        resolved_recipe: ResolvedRecipe,
+        *,
+        manifest_digest: str,
+        checkpoint_digest: str,
+        checkpoint_step: int | None,
+        seeds: Sequence[int],
+        output_directory: str | Path,
+    ) -> WandbSpeechEvaluationObserver:
+        settings = resolved_recipe.recipe.tracking.wandb
+        if settings is None:
+            raise ValueError("W&B evaluation requires recipe tracking.wandb settings")
+        module = _load_wandb()
+        identity_payload = {
+            "recipe_digest": resolved_recipe.digest,
+            "manifest_digest": manifest_digest,
+            "checkpoint_digest": checkpoint_digest,
+            "seeds": list(seeds),
+        }
+        identity_json = json.dumps(identity_payload, sort_keys=True, separators=(",", ":"))
+        run_id = hashlib.sha256(identity_json.encode("utf-8")).hexdigest()[:24]
+        experiment = resolved_recipe.recipe.experiment
+        sampling_steps = resolved_recipe.recipe.sampling.steps
+        run_name = (
+            settings.run_name
+            or f"{experiment.name}-eval-"
+            f"{checkpoint_step or checkpoint_digest[:8]}-{sampling_steps}step"
+        )
+        run = module.init(
+            project=settings.project,
+            entity=settings.entity,
+            id=run_id,
+            resume="allow",
+            name=run_name,
+            group=settings.group,
+            job_type="evaluation",
+            tags=list(dict.fromkeys((*experiment.tags, *settings.tags, "evaluation"))),
+            mode=settings.mode,
+            dir=str(Path(output_directory).expanduser().resolve()),
+            config={
+                **identity_payload,
+                "checkpoint_step": checkpoint_step,
+                "sampling_steps": sampling_steps,
+                "recipe": resolved_recipe.recipe.model_dump(mode="json"),
+            },
+        )
+        table = module.Table(
+            columns=[
+                "sample_id",
+                "case_id",
+                "seed",
+                "target_text",
+                "hypothesis",
+                "wer",
+                "token_rtf",
+                "end_to_end_rtf",
+                "audio",
+            ]
+        )
+        return cls(run, table, module)
+
+    def sample_completed(self, record: SpeechEvaluationRecord) -> None:
+        self._table.add_data(
+            record.sample_id,
+            record.case_id,
+            record.seed,
+            record.target_text,
+            record.hypothesis,
+            record.word_error_rate,
+            record.token_rtf,
+            record.end_to_end_rtf,
+            self._module.Audio(
+                str(record.audio_path),
+                caption=f"{record.case_id} seed={record.seed}: {record.hypothesis}",
+            ),
+        )
+
+    def evaluation_completed(self, summary: SpeechEvaluationSummary) -> None:
+        global_step = summary.checkpoint_step or 0
+        self._run.log(
+            {
+                "global_step": global_step,
+                "evaluation/samples": self._table,
+                "evaluation/wer": summary.word_error_rate,
+                "evaluation/word_errors": summary.word_error_count,
+                "evaluation/reference_words": summary.reference_word_count,
+                "evaluation/mean_token_rtf": summary.mean_token_rtf,
+                "evaluation/p50_token_rtf": summary.p50_token_rtf,
+                "evaluation/p95_token_rtf": summary.p95_token_rtf,
+                "evaluation/mean_end_to_end_rtf": summary.mean_end_to_end_rtf,
+                "evaluation/p50_end_to_end_rtf": summary.p50_end_to_end_rtf,
+                "evaluation/p95_end_to_end_rtf": summary.p95_end_to_end_rtf,
+            }
+        )
+
+    def finish(self, *, exit_code: int = 0) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        self._run.finish(exit_code=exit_code)
+
+
+class _WandbTable(Protocol):
+    def add_data(self, *data: object) -> None: ...
+
+
+class _WandbRun(Protocol):
+    def log(self, data: Mapping[str, object]) -> None: ...
+
+    def finish(self, *, exit_code: int = 0) -> None: ...
+
+
+class _WandbModule(Protocol):
+    def init(self, **kwargs: object) -> _WandbRun: ...
+
+    def Table(self, *, columns: Sequence[str]) -> _WandbTable: ...
+
+    def Audio(self, path: str, *, caption: str) -> object: ...
+
+
+def _load_wandb() -> _WandbModule:
+    try:
+        return cast(_WandbModule, importlib.import_module("wandb"))
+    except ModuleNotFoundError as error:
+        if error.name != "wandb":
+            raise
+        raise WandbUnavailableError(
+            "Weights & Biases tracking requires the optional 'wandb' package"
+        ) from error

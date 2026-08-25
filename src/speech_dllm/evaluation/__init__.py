@@ -29,6 +29,7 @@ from speech_dllm.evaluation.token_metrics import (
     length_error,
     masked_token_recovery,
 )
+from speech_dllm.evaluation.wandb_tracking import WandbSpeechEvaluationObserver
 from speech_dllm.evaluation.whisper import WhisperLargeV3Transcriber
 from speech_dllm.evaluation.word_error_rate import (
     WordErrorRate,
@@ -57,6 +58,7 @@ __all__ = [
     "SpeechEvaluationSummary",
     "SpeechSampleGenerator",
     "SpeechTranscriber",
+    "WandbSpeechEvaluationObserver",
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
     "length_error",

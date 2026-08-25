@@ -203,8 +203,6 @@ class SpeechComparisonRunner:
             )
             record.write(record_path)
             completed_records.append(record)
-            for observer in self.observers:
-                observer.sample_completed(record)
 
         summary = _summarize(
             completed_records,
@@ -214,6 +212,8 @@ class SpeechComparisonRunner:
         )
         summary.write(self.output_directory / "summary.json")
         for observer in self.observers:
+            for record in completed_records:
+                observer.sample_completed(record)
             observer.evaluation_completed(summary)
         return summary
 

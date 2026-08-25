@@ -14,6 +14,8 @@ from speech_dllm import __version__
 from speech_dllm.backends.cosyvoice3 import (
     TOKENIZER_FILENAME,
     CosyVoice3BatchSpeechTokenizer,
+    CosyVoice3EvaluationGenerator,
+    CosyVoice3InferenceSession,
     CosyVoice3ModelSnapshot,
     CosyVoice3TokenCachePreparer,
     CosyVoiceSourceCheckout,
@@ -32,6 +34,12 @@ from speech_dllm.data.corpora import (
     LibriTtsCorpus,
 )
 from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parquet
+from speech_dllm.evaluation import (
+    SpeechComparisonRunner,
+    SpeechEvaluationManifest,
+    WandbSpeechEvaluationObserver,
+    WhisperLargeV3Transcriber,
+)
 from speech_dllm.experiments.recipe_loading import load_recipe, with_sampling_steps
 from speech_dllm.runtime import (
     DiskSpaceCheck,
@@ -60,6 +68,7 @@ console = Console()
 DEFAULT_DATA_ROOT = Path("/home/jding/speech-dllm-data")
 DEFAULT_COSYVOICE_ROOT = DEFAULT_DATA_ROOT / "upstreams" / "CosyVoice"
 DEFAULT_COSYVOICE_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "Fun-CosyVoice3-0.5B-2512"
+DEFAULT_WHISPER_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "whisper-large-v3"
 DEFAULT_LIBRITTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "libritts" / "LibriTTS"
 DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
 DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
@@ -452,6 +461,126 @@ def sample(
             }
         )
     )
+
+
+@app.command("evaluate")
+def evaluate_speech(
+    recipe_path: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, readable=True, help="Experiment recipe."),
+    ],
+    manifest_path: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="Prompt-conditioned evaluation cases in JSONL format.",
+        ),
+    ],
+    checkpoint_directory: Annotated[
+        Path,
+        typer.Option(
+            "--checkpoint",
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Immutable training checkpoint directory.",
+        ),
+    ],
+    output_directory: Annotated[
+        Path,
+        typer.Option(help="Resumable local evaluation evidence directory."),
+    ] = Path("scratch/cosyvoice3-evaluation"),
+    seeds: Annotated[
+        list[int] | None,
+        typer.Option("--seed", min=0, help="Sampling seed; repeat to estimate variability."),
+    ] = None,
+    sampling_steps: Annotated[
+        int | None,
+        typer.Option(min=1, help="Override diffusion steps and evaluation recipe identity."),
+    ] = None,
+    transcription_batch_size: Annotated[
+        int,
+        typer.Option(min=1, help="Whisper transcription batch size."),
+    ] = 8,
+    whisper_fp16: Annotated[
+        bool,
+        typer.Option(
+            "--whisper-fp16/--whisper-fp32",
+            help="Use faster FP16 ASR or paper-compatible FP32 ASR.",
+        ),
+    ] = False,
+    wandb_enabled: Annotated[
+        bool,
+        typer.Option("--wandb/--no-wandb", help="Mirror the local evaluation table to W&B."),
+    ] = False,
+    device: Annotated[str, typer.Option(help="PyTorch generation device.")] = "cuda",
+    asr_device: Annotated[str, typer.Option(help="PyTorch Whisper device.")] = "cuda",
+    source_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned CosyVoice source checkout."),
+    ] = DEFAULT_COSYVOICE_ROOT,
+    model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local CosyVoice3 snapshot."),
+    ] = DEFAULT_COSYVOICE_MODEL_ROOT,
+    whisper_model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local Whisper-large-v3 snapshot."),
+    ] = DEFAULT_WHISPER_MODEL_ROOT,
+) -> None:
+    """Generate and score a resumable case-by-seed speech comparison."""
+
+    import torch
+
+    resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
+    if sampling_steps is not None:
+        resolved = with_sampling_steps(resolved, sampling_steps)
+    manifest = SpeechEvaluationManifest.from_jsonl(manifest_path)
+    selected_seeds = tuple(seeds or (resolved.recipe.experiment.seed,))
+    session = CosyVoice3InferenceSession.load(
+        resolved,
+        checkpoint_directory=checkpoint_directory,
+        source_directory=source_directory,
+        model_directory=model_directory,
+        device=device,
+    )
+    generator = CosyVoice3EvaluationGenerator(session)
+    transcriber = WhisperLargeV3Transcriber(
+        whisper_model_directory,
+        device=asr_device,
+        dtype=torch.float16 if whisper_fp16 else torch.float32,
+    )
+    output_directory.mkdir(parents=True, exist_ok=True)
+    observer = (
+        WandbSpeechEvaluationObserver.initialize(
+            resolved,
+            manifest_digest=manifest.digest,
+            checkpoint_digest=generator.checkpoint_digest,
+            checkpoint_step=generator.checkpoint_step,
+            seeds=selected_seeds,
+            output_directory=output_directory,
+        )
+        if wandb_enabled
+        else None
+    )
+    runner = SpeechComparisonRunner(
+        generator,
+        transcriber,
+        output_directory,
+        transcription_batch_size=transcription_batch_size,
+        observers=(observer,) if observer is not None else (),
+    )
+    try:
+        summary = runner.run(manifest, seeds=selected_seeds)
+    except BaseException:
+        if observer is not None:
+            observer.finish(exit_code=1)
+        raise
+    if observer is not None:
+        observer.finish()
+    console.print_json(json.dumps(summary.model_dump(mode="json")))
 
 
 def _repository_root() -> Path:

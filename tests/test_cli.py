@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -5,7 +6,12 @@ from typing import Any
 from typer.testing import CliRunner
 
 from speech_dllm.cli import app
-from speech_dllm.evaluation import ArtifactStatus, EvaluationCase, GenerationArtifact
+from speech_dllm.evaluation import (
+    ArtifactStatus,
+    EvaluationCase,
+    GenerationArtifact,
+    SpeechEvaluationSummary,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,3 +89,102 @@ def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Pa
     assert observed["target_text"] == "Generated sentence."
     assert observed["sampling_steps"] == 8
     assert '"checkpoint_step": 100000' in result.output
+
+
+def test_evaluate_command_composes_resident_generator_and_seed_sweep(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    checkpoint_directory = tmp_path / "step-00100000"
+    checkpoint_directory.mkdir()
+    prompt_audio = tmp_path / "prompt.wav"
+    prompt_audio.write_bytes(b"prompt")
+    manifest_path = tmp_path / "cases.jsonl"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "case_id": "case-1",
+                "prompt_audio_path": str(prompt_audio),
+                "prompt_text": "Prompt transcript.",
+                "target_text": "Generated sentence.",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    output_directory = tmp_path / "evaluation"
+    observed: dict[str, object] = {}
+
+    class FakeSession:
+        checkpoint_digest = "checkpoint-sha"
+        checkpoint_step = 100_000
+
+        def __init__(self, resolved: Any) -> None:
+            self.resolved_recipe = resolved
+
+    def load_session(resolved: Any, **kwargs: object) -> FakeSession:
+        observed["session"] = kwargs
+        observed["sampling_steps"] = resolved.recipe.sampling.steps
+        return FakeSession(resolved)
+
+    class FakeTranscriber:
+        def __init__(self, model_directory: Path, **kwargs: object) -> None:
+            observed["transcriber"] = (model_directory, kwargs)
+
+    class FakeRunner:
+        def __init__(
+            self,
+            generator: Any,
+            transcriber: Any,
+            output: Path,
+            **kwargs: object,
+        ) -> None:
+            observed["runner"] = (generator, transcriber, output, kwargs)
+
+        def run(self, manifest: Any, *, seeds: tuple[int, ...]) -> SpeechEvaluationSummary:
+            observed["seeds"] = seeds
+            return SpeechEvaluationSummary(
+                manifest_digest=manifest.digest,
+                recipe_digest="recipe-sha",
+                checkpoint_digest="checkpoint-sha",
+                checkpoint_step=100_000,
+                case_count=1,
+                sample_count=2,
+                seeds=seeds,
+                reference_word_count=4,
+                word_error_count=0,
+                word_error_rate=0,
+                mean_token_rtf=0.15,
+                p50_token_rtf=0.15,
+                p95_token_rtf=0.16,
+                mean_end_to_end_rtf=0.27,
+                p50_end_to_end_rtf=0.27,
+                p95_end_to_end_rtf=0.28,
+            )
+
+    monkeypatch.setattr("speech_dllm.cli.CosyVoice3InferenceSession.load", load_session)
+    monkeypatch.setattr("speech_dllm.cli.WhisperLargeV3Transcriber", FakeTranscriber)
+    monkeypatch.setattr("speech_dllm.cli.SpeechComparisonRunner", FakeRunner)
+    result = CliRunner().invoke(
+        app,
+        [
+            "evaluate",
+            str(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml"),
+            str(manifest_path),
+            "--checkpoint",
+            str(checkpoint_directory),
+            "--output-directory",
+            str(output_directory),
+            "--sampling-steps",
+            "8",
+            "--seed",
+            "7",
+            "--seed",
+            "11",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed["sampling_steps"] == 8
+    assert observed["seeds"] == (7, 11)
+    assert '"sample_count": 2' in result.output
