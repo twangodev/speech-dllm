@@ -74,14 +74,14 @@ class CosyVoice3AutoregressiveGenerator:
             str(model_path),
             load_trt=False,
             load_vllm=False,
-            fp16=True,
+            fp16=False,
         )
         identity = {
             "backend": "cosyvoice3",
             "checkpoint": checkpoint_reference,
             "default_instruction": DEFAULT_COSYVOICE3_INSTRUCTION,
             "generation": "native_autoregressive",
-            "precision": "fp16",
+            "precision": "fp32",
             "speed": 1.0,
             "stream": False,
             "text_frontend": True,
