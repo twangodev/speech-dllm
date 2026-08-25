@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
@@ -44,9 +45,13 @@ class CachedDenoisingDataset(Generic[RawConditioningItemT, ConditioningT]):
             raise ValueError("batch_size must be positive")
         if not self.train_splits:
             raise ValueError("train_splits must not be empty")
-        selected_ids = {record.utterance_id for record in self._selected_records()}
-        if not selected_ids:
+        split_records = self._records_in_train_splits()
+        if not split_records:
             raise ValueError(f"Manifest has no records in train splits {sorted(self.train_splits)}")
+        if not self._records_with_distinct_speaker_prompts(split_records):
+            raise ValueError(
+                "Manifest has no training targets with a distinct same-speaker prompt"
+            )
         self.token_cache.require_exact_coverage(record.utterance_id for record in self.manifest)
 
     def __iter__(self) -> Iterator[DenoisingProblem[ConditioningT]]:
@@ -99,7 +104,9 @@ class CachedDenoisingDataset(Generic[RawConditioningItemT, ConditioningT]):
             )
 
     def _selected_records(self, epoch: int = 0) -> tuple[ManifestRecord, ...]:
-        selected = tuple(record for record in self.manifest if record.split in self.train_splits)
+        selected = self._records_with_distinct_speaker_prompts(
+            self._records_in_train_splits()
+        )
         if self.batch_order == "utterance_id":
             return tuple(sorted(selected, key=lambda record: record.utterance_id))
 
@@ -119,6 +126,18 @@ class CachedDenoisingDataset(Generic[RawConditioningItemT, ConditioningT]):
             randomizer.shuffle(bucket)
         randomizer.shuffle(buckets)
         return tuple(record for bucket in buckets for record in bucket)
+
+    def _records_in_train_splits(self) -> tuple[ManifestRecord, ...]:
+        return tuple(record for record in self.manifest if record.split in self.train_splits)
+
+    @staticmethod
+    def _records_with_distinct_speaker_prompts(
+        records: Sequence[ManifestRecord],
+    ) -> tuple[ManifestRecord, ...]:
+        utterances_per_speaker = Counter(record.speaker_id for record in records)
+        return tuple(
+            record for record in records if utterances_per_speaker[record.speaker_id] > 1
+        )
 
     def _tokens(self, utterance_id: str) -> Tensor:
         cached = self.token_cache.get(utterance_id)
