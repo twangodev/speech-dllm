@@ -216,9 +216,16 @@ def test_evaluate_command_selects_native_autoregressive_generator(
         checkpoint_digest = "base-model-sha"
         checkpoint_step = None
 
+    class FakeSimilarityScorer:
+        model_digest = "speaker-model-sha"
+
     def load_generator(resolved: Any, **kwargs: object) -> FakeGenerator:
         observed["generator"] = (resolved, kwargs)
         return FakeGenerator()
+
+    def load_similarity_scorer(**kwargs: object) -> FakeSimilarityScorer:
+        observed["similarity_scorer"] = kwargs
+        return FakeSimilarityScorer()
 
     class FakeTranscriber:
         def __init__(self, model_directory: Path, **kwargs: object) -> None:
@@ -229,6 +236,7 @@ def test_evaluate_command_selects_native_autoregressive_generator(
             observed["runner_generator"] = generator
 
         def run(self, manifest: Any, *, seeds: tuple[int, ...]) -> SpeechEvaluationSummary:
+            observed["ar_seeds"] = seeds
             return SpeechEvaluationSummary(
                 manifest_digest=manifest.digest,
                 recipe_digest="ar-recipe-sha",
@@ -248,6 +256,10 @@ def test_evaluate_command_selects_native_autoregressive_generator(
         "speech_dllm.cli.CosyVoice3AutoregressiveGenerator.load",
         load_generator,
     )
+    monkeypatch.setattr(
+        "speech_dllm.cli.SeedTtsWavLmSpeakerSimilarity.load",
+        load_similarity_scorer,
+    )
     monkeypatch.setattr("speech_dllm.cli.WhisperLargeV3Transcriber", FakeTranscriber)
     monkeypatch.setattr("speech_dllm.cli.SpeechComparisonRunner", FakeRunner)
     result = CliRunner().invoke(
@@ -258,6 +270,7 @@ def test_evaluate_command_selects_native_autoregressive_generator(
             str(manifest_path),
             "--generation",
             "autoregressive",
+            "--speaker-similarity",
             "--output-directory",
             str(tmp_path / "evaluation"),
         ],
@@ -265,5 +278,7 @@ def test_evaluate_command_selects_native_autoregressive_generator(
 
     assert result.exit_code == 0, result.output
     assert observed["runner_generator"].recipe_digest == "ar-recipe-sha"
+    assert observed["ar_seeds"] == (1986,)
     _, generator_arguments = observed["generator"]
     assert generator_arguments["device"] == "cuda"
+    assert observed["similarity_scorer"]["device"] == "cuda"

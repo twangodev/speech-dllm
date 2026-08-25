@@ -13,6 +13,7 @@ from rich.table import Table
 
 from speech_dllm import __version__
 from speech_dllm.backends.cosyvoice3 import (
+    COSYVOICE3_AUTOREGRESSIVE_SEED,
     TOKENIZER_FILENAME,
     CosyVoice3AutoregressiveGenerator,
     CosyVoice3BatchSpeechTokenizer,
@@ -40,6 +41,7 @@ from speech_dllm.evaluation import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REVISION,
     SeedTtsEvaluationSet,
+    SeedTtsWavLmSpeakerSimilarity,
     SpeechComparisonRunner,
     SpeechEvaluationManifest,
     WandbSpeechEvaluationObserver,
@@ -76,6 +78,14 @@ DEFAULT_COSYVOICE_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "Fun-CosyVoice3-0.
 DEFAULT_WHISPER_MODEL_ROOT = DEFAULT_DATA_ROOT / "models" / "whisper-large-v3"
 DEFAULT_SEED_TTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "seed-tts-eval"
 DEFAULT_SEED_TTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "seed-tts-en.jsonl"
+DEFAULT_SEED_TTS_EVALUATOR_ROOT = DEFAULT_DATA_ROOT / "upstreams" / "seed-tts-eval"
+DEFAULT_S3PRL_ROOT = DEFAULT_DATA_ROOT / "upstreams" / "s3prl"
+DEFAULT_WAVLM_SV_CHECKPOINT = (
+    DEFAULT_DATA_ROOT / "models" / "wavlm-large-sv" / "wavlm_large_finetune.pth"
+)
+DEFAULT_S3PRL_WAVLM_CHECKPOINT = (
+    DEFAULT_DATA_ROOT / "models" / "wavlm-large-sv" / "wavlm_large.pt"
+)
 DEFAULT_LIBRITTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "libritts" / "LibriTTS"
 DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
 DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
@@ -580,8 +590,19 @@ def evaluate_speech(
             help="Publish sample text and audio in addition to aggregate metrics.",
         ),
     ] = False,
+    speaker_similarity: Annotated[
+        bool,
+        typer.Option(
+            "--speaker-similarity/--no-speaker-similarity",
+            help="Score prompt/generated pairs with the official Seed-TTS WavLM model.",
+        ),
+    ] = False,
     device: Annotated[str, typer.Option(help="PyTorch generation device.")] = "cuda",
     asr_device: Annotated[str, typer.Option(help="PyTorch Whisper device.")] = "cuda",
+    speaker_similarity_device: Annotated[
+        str,
+        typer.Option(help="PyTorch device for WavLM speaker similarity."),
+    ] = "cuda",
     source_directory: Annotated[
         Path,
         typer.Option(help="Pinned CosyVoice source checkout."),
@@ -594,6 +615,22 @@ def evaluate_speech(
         Path,
         typer.Option(help="Pinned local Whisper-large-v3 snapshot."),
     ] = DEFAULT_WHISPER_MODEL_ROOT,
+    speaker_verification_checkpoint: Annotated[
+        Path,
+        typer.Option(help="Official WavLM-large speaker-verification checkpoint."),
+    ] = DEFAULT_WAVLM_SV_CHECKPOINT,
+    s3prl_wavlm_checkpoint: Annotated[
+        Path,
+        typer.Option(help="Pinned s3prl WavLM architecture checkpoint."),
+    ] = DEFAULT_S3PRL_WAVLM_CHECKPOINT,
+    seed_tts_evaluator_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned official Seed-TTS evaluator checkout."),
+    ] = DEFAULT_SEED_TTS_EVALUATOR_ROOT,
+    s3prl_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned s3prl checkout used to instantiate WavLM."),
+    ] = DEFAULT_S3PRL_ROOT,
 ) -> None:
     """Generate and score a resumable case-by-seed speech comparison."""
 
@@ -636,11 +673,27 @@ def evaluate_speech(
             device=device,
         )
     manifest = SpeechEvaluationManifest.from_jsonl(manifest_path)
-    selected_seeds = tuple(seeds or (resolved.recipe.experiment.seed,))
+    default_seed = (
+        resolved.recipe.experiment.seed
+        if generation is SpeechGenerationMode.DIFFUSION
+        else COSYVOICE3_AUTOREGRESSIVE_SEED
+    )
+    selected_seeds = tuple(seeds or (default_seed,))
     transcriber = WhisperLargeV3Transcriber(
         whisper_model_directory,
         device=asr_device,
         dtype=torch.float16 if whisper_fp16 else torch.float32,
+    )
+    similarity_scorer = (
+        SeedTtsWavLmSpeakerSimilarity.load(
+            checkpoint_path=speaker_verification_checkpoint,
+            s3prl_checkpoint_path=s3prl_wavlm_checkpoint,
+            evaluator_source_directory=seed_tts_evaluator_directory,
+            s3prl_source_directory=s3prl_directory,
+            device=speaker_similarity_device,
+        )
+        if speaker_similarity
+        else None
     )
     output_directory.mkdir(parents=True, exist_ok=True)
     observer = (
@@ -663,6 +716,7 @@ def evaluate_speech(
         transcriber,
         output_directory,
         transcription_batch_size=transcription_batch_size,
+        speaker_similarity_scorer=similarity_scorer,
         observers=(observer,) if observer is not None else (),
     )
     try:
