@@ -69,4 +69,7 @@ def test_native_ar_generator_writes_backend_neutral_evidence(tmp_path: Path) -> 
     assert artifact.metrics["end_to_end_rtf"] >= 0
     assert "token_rtf" not in artifact.metrics
     assert runtime.calls[0]["target_text"] == "Target sentence."
+    assert runtime.calls[0]["prompt_text"] == (
+        "You are a helpful assistant.<|endofprompt|>Prompt transcript."
+    )
     assert runtime.calls[0]["prompt_audio_path"] == str(prompt_path)

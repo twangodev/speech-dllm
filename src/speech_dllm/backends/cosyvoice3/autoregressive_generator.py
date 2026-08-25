@@ -16,6 +16,7 @@ from speech_dllm.backends.cosyvoice3.model_snapshot import (
     CosyVoice3ModelSnapshot,
     parse_hugging_face_checkpoint,
 )
+from speech_dllm.backends.cosyvoice3.prompts import DEFAULT_COSYVOICE3_INSTRUCTION
 from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
 from speech_dllm.evaluation.artifacts import (
     ArtifactStatus,
@@ -78,6 +79,7 @@ class CosyVoice3AutoregressiveGenerator:
         identity = {
             "backend": "cosyvoice3",
             "checkpoint": checkpoint_reference,
+            "default_instruction": DEFAULT_COSYVOICE3_INSTRUCTION,
             "generation": "native_autoregressive",
             "precision": "fp16",
             "speed": 1.0,
@@ -109,11 +111,14 @@ class CosyVoice3AutoregressiveGenerator:
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
+        instruction = case.instruction or DEFAULT_COSYVOICE3_INSTRUCTION
+        if not instruction.endswith("<|endofprompt|>"):
+            raise ValueError("CosyVoice3 instructions must end with '<|endofprompt|>'")
         started = perf_counter()
         fragments = tuple(
             self.runtime.inference_zero_shot(
                 case.target_text,
-                case.prompt_text,
+                f"{instruction}{case.prompt_text}",
                 str(case.prompt_audio_path),
                 stream=False,
                 speed=1.0,
