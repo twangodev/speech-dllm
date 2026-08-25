@@ -42,25 +42,34 @@ class WandbSpeechEvaluationObserver:
         seeds: Sequence[int],
         output_directory: str | Path,
         include_sample_table: bool = False,
+        generation_mode: str = "diffusion",
+        generation_recipe_digest: str | None = None,
     ) -> WandbSpeechEvaluationObserver:
         settings = resolved_recipe.recipe.tracking.wandb
         if settings is None:
             raise ValueError("W&B evaluation requires recipe tracking.wandb settings")
         module = _load_wandb()
+        resolved_generation_digest = generation_recipe_digest or resolved_recipe.digest
         identity_payload = {
-            "recipe_digest": resolved_recipe.digest,
+            "recipe_digest": resolved_generation_digest,
             "manifest_digest": manifest_digest,
             "checkpoint_digest": checkpoint_digest,
+            "generation_mode": generation_mode,
             "seeds": list(seeds),
         }
         identity_json = json.dumps(identity_payload, sort_keys=True, separators=(",", ":"))
         run_id = hashlib.sha256(identity_json.encode("utf-8")).hexdigest()[:24]
         experiment = resolved_recipe.recipe.experiment
-        sampling_steps = resolved_recipe.recipe.sampling.steps
+        sampling_steps = (
+            resolved_recipe.recipe.sampling.steps if generation_mode == "diffusion" else None
+        )
+        generation_label = (
+            f"{sampling_steps}step" if sampling_steps is not None else generation_mode
+        )
         run_name = (
             settings.run_name
             or f"{experiment.name}-eval-"
-            f"{checkpoint_step or checkpoint_digest[:8]}-{sampling_steps}step"
+            f"{checkpoint_step or checkpoint_digest[:8]}-{generation_label}"
         )
         run = module.init(
             project=settings.project,

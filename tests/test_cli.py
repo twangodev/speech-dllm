@@ -188,3 +188,82 @@ def test_evaluate_command_composes_resident_generator_and_seed_sweep(
     assert observed["sampling_steps"] == 8
     assert observed["seeds"] == (7, 11)
     assert '"sample_count": 2' in result.output
+
+
+def test_evaluate_command_selects_native_autoregressive_generator(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    prompt_audio = tmp_path / "prompt.wav"
+    prompt_audio.write_bytes(b"prompt")
+    manifest_path = tmp_path / "cases.jsonl"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "case_id": "case-1",
+                "prompt_audio_path": str(prompt_audio),
+                "prompt_text": "Prompt transcript.",
+                "target_text": "Generated sentence.",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    observed: dict[str, object] = {}
+
+    class FakeGenerator:
+        recipe_digest = "ar-recipe-sha"
+        checkpoint_digest = "base-model-sha"
+        checkpoint_step = None
+
+    def load_generator(resolved: Any, **kwargs: object) -> FakeGenerator:
+        observed["generator"] = (resolved, kwargs)
+        return FakeGenerator()
+
+    class FakeTranscriber:
+        def __init__(self, model_directory: Path, **kwargs: object) -> None:
+            pass
+
+    class FakeRunner:
+        def __init__(self, generator: Any, *args: object, **kwargs: object) -> None:
+            observed["runner_generator"] = generator
+
+        def run(self, manifest: Any, *, seeds: tuple[int, ...]) -> SpeechEvaluationSummary:
+            return SpeechEvaluationSummary(
+                manifest_digest=manifest.digest,
+                recipe_digest="ar-recipe-sha",
+                checkpoint_digest="base-model-sha",
+                case_count=1,
+                sample_count=1,
+                seeds=seeds,
+                reference_word_count=2,
+                word_error_count=0,
+                word_error_rate=0,
+                mean_end_to_end_rtf=0.27,
+                p50_end_to_end_rtf=0.27,
+                p95_end_to_end_rtf=0.27,
+            )
+
+    monkeypatch.setattr(
+        "speech_dllm.cli.CosyVoice3AutoregressiveGenerator.load",
+        load_generator,
+    )
+    monkeypatch.setattr("speech_dllm.cli.WhisperLargeV3Transcriber", FakeTranscriber)
+    monkeypatch.setattr("speech_dllm.cli.SpeechComparisonRunner", FakeRunner)
+    result = CliRunner().invoke(
+        app,
+        [
+            "evaluate",
+            str(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml"),
+            str(manifest_path),
+            "--generation",
+            "autoregressive",
+            "--output-directory",
+            str(tmp_path / "evaluation"),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed["runner_generator"].recipe_digest == "ar-recipe-sha"
+    _, generator_arguments = observed["generator"]
+    assert generator_arguments["device"] == "cuda"

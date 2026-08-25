@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Annotated
 
@@ -13,6 +14,7 @@ from rich.table import Table
 from speech_dllm import __version__
 from speech_dllm.backends.cosyvoice3 import (
     TOKENIZER_FILENAME,
+    CosyVoice3AutoregressiveGenerator,
     CosyVoice3BatchSpeechTokenizer,
     CosyVoice3EvaluationGenerator,
     CosyVoice3InferenceSession,
@@ -79,6 +81,11 @@ DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
 DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
 DEFAULT_TOKEN_WORKSPACE_ROOT = DEFAULT_DATA_ROOT / "staging" / "token-extraction"
 COSYVOICE_REVISION = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
+
+
+class SpeechGenerationMode(str, Enum):
+    DIFFUSION = "diffusion"
+    AUTOREGRESSIVE = "autoregressive"
 
 
 def version_callback(value: bool) -> None:
@@ -526,15 +533,15 @@ def evaluate_speech(
         ),
     ],
     checkpoint_directory: Annotated[
-        Path,
+        Path | None,
         typer.Option(
             "--checkpoint",
             exists=True,
             file_okay=False,
             readable=True,
-            help="Immutable training checkpoint directory.",
+            help="Immutable diffusion checkpoint directory.",
         ),
-    ],
+    ] = None,
     output_directory: Annotated[
         Path,
         typer.Option(help="Resumable local evaluation evidence directory."),
@@ -547,6 +554,10 @@ def evaluate_speech(
         int | None,
         typer.Option(min=1, help="Override diffusion steps and evaluation recipe identity."),
     ] = None,
+    generation: Annotated[
+        SpeechGenerationMode,
+        typer.Option(help="Speech-token generator to evaluate."),
+    ] = SpeechGenerationMode.DIFFUSION,
     transcription_batch_size: Annotated[
         int,
         typer.Option(min=1, help="Whisper transcription batch size."),
@@ -591,18 +602,41 @@ def evaluate_speech(
     if wandb_audio and not wandb_enabled:
         raise typer.BadParameter("--wandb-audio requires --wandb", param_hint="wandb_audio")
     resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
-    if sampling_steps is not None:
-        resolved = with_sampling_steps(resolved, sampling_steps)
+    if generation is SpeechGenerationMode.DIFFUSION:
+        if checkpoint_directory is None:
+            raise typer.BadParameter(
+                "--checkpoint is required for diffusion generation",
+                param_hint="checkpoint_directory",
+            )
+        if sampling_steps is not None:
+            resolved = with_sampling_steps(resolved, sampling_steps)
+        session = CosyVoice3InferenceSession.load(
+            resolved,
+            checkpoint_directory=checkpoint_directory,
+            source_directory=source_directory,
+            model_directory=model_directory,
+            device=device,
+        )
+        generator = CosyVoice3EvaluationGenerator(session)
+    else:
+        if checkpoint_directory is not None:
+            raise typer.BadParameter(
+                "--checkpoint applies only to diffusion generation",
+                param_hint="checkpoint_directory",
+            )
+        if sampling_steps is not None:
+            raise typer.BadParameter(
+                "--sampling-steps applies only to diffusion generation",
+                param_hint="sampling_steps",
+            )
+        generator = CosyVoice3AutoregressiveGenerator.load(
+            resolved,
+            source_directory=source_directory,
+            model_directory=model_directory,
+            device=device,
+        )
     manifest = SpeechEvaluationManifest.from_jsonl(manifest_path)
     selected_seeds = tuple(seeds or (resolved.recipe.experiment.seed,))
-    session = CosyVoice3InferenceSession.load(
-        resolved,
-        checkpoint_directory=checkpoint_directory,
-        source_directory=source_directory,
-        model_directory=model_directory,
-        device=device,
-    )
-    generator = CosyVoice3EvaluationGenerator(session)
     transcriber = WhisperLargeV3Transcriber(
         whisper_model_directory,
         device=asr_device,
@@ -618,6 +652,8 @@ def evaluate_speech(
             seeds=selected_seeds,
             output_directory=output_directory,
             include_sample_table=wandb_audio,
+            generation_mode=generation.value,
+            generation_recipe_digest=generator.recipe_digest,
         )
         if wandb_enabled
         else None
