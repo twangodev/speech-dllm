@@ -10,6 +10,8 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from pydantic import TypeAdapter
+
 
 class ArtifactStatus(str, Enum):
     SUCCEEDED = "succeeded"
@@ -94,6 +96,12 @@ class GenerationArtifact:
         destination.parent.mkdir(parents=True, exist_ok=True)
         encoded = json.dumps(self.to_json_dict(), sort_keys=True, indent=2) + "\n"
         _atomic_write_text(destination, encoded)
+
+    @classmethod
+    def read(cls, path: str | Path) -> GenerationArtifact:
+        source = Path(path)
+        payload = json.loads(source.read_text(encoding="utf-8"))
+        return TypeAdapter(cls).validate_python(payload)
 
 
 def _atomic_write_text(destination: Path, content: str) -> None:

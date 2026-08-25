@@ -29,6 +29,7 @@ def test_generation_artifact_is_written_atomically_as_json(tmp_path: Path) -> No
     assert payload["status"] == "succeeded"
     assert payload["audio_path"] == "audio/case-1.wav"
     assert not list(destination.parent.glob("*.tmp"))
+    assert GenerationArtifact.read(destination) == artifact
 
 
 def test_failed_artifact_requires_a_failure_description() -> None:
