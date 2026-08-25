@@ -20,6 +20,7 @@ from speech_dllm.backends.cosyvoice3 import (
     TokenCachePreparationProgress,
     cosyvoice3_token_cache_fingerprint,
     parse_hugging_face_checkpoint,
+    run_cosyvoice3_sample,
     run_cosyvoice3_training,
 )
 from speech_dllm.backends.recipe_validation import RegisteredBackendRecipeValidator
@@ -365,6 +366,85 @@ def train(
     raise typer.BadParameter(
         f"backend {resolved.recipe.backend.name!r} is planned but has no training adapter",
         param_hint="recipe_path",
+    )
+
+
+@app.command()
+def sample(
+    recipe_path: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, readable=True, help="Experiment recipe."),
+    ],
+    checkpoint_directory: Annotated[
+        Path,
+        typer.Option(
+            "--checkpoint",
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Immutable training checkpoint directory.",
+        ),
+    ],
+    prompt_audio: Annotated[
+        Path,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="Reference speaker audio.",
+        ),
+    ],
+    prompt_text: Annotated[str, typer.Option(help="Exact transcript of the prompt audio.")],
+    text: Annotated[str, typer.Option(help="Text to synthesize.")],
+    output: Annotated[
+        Path,
+        typer.Option(help="New WAV path; related evidence uses the same filename stem."),
+    ] = Path("scratch/cosyvoice3-sample.wav"),
+    target_frames: Annotated[
+        int | None,
+        typer.Option(min=1, help="Override target token frames for oracle diagnostics."),
+    ] = None,
+    seed: Annotated[
+        int | None, typer.Option(help="Sampling seed; defaults to recipe seed.")
+    ] = None,
+    device: Annotated[str, typer.Option(help="PyTorch inference device.")] = "cuda",
+    source_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned CosyVoice source checkout."),
+    ] = DEFAULT_COSYVOICE_ROOT,
+    model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local CosyVoice3 snapshot."),
+    ] = DEFAULT_COSYVOICE_MODEL_ROOT,
+) -> None:
+    """Generate one traceable sample from a trained diffusion checkpoint."""
+
+    resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
+    result = run_cosyvoice3_sample(
+        resolved,
+        checkpoint_directory=checkpoint_directory,
+        prompt_audio_path=prompt_audio,
+        prompt_text=prompt_text,
+        target_text=text,
+        output_audio_path=output,
+        source_directory=source_directory,
+        model_directory=model_directory,
+        device=device,
+        seed=seed,
+        target_frames=target_frames,
+    )
+    console.print_json(
+        json.dumps(
+            {
+                "audio": str(result.audio_path),
+                "tokens": str(result.token_path),
+                "trace": str(result.trace_path) if result.trace_path is not None else None,
+                "artifact": str(result.artifact_path),
+                "checkpoint_step": result.checkpoint_step,
+                "predicted_length_frames": result.artifact.predicted_length_frames,
+                "metrics": dict(result.artifact.metrics),
+            }
+        )
     )
 
 

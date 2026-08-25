@@ -26,6 +26,7 @@ from speech_dllm.backends.cosyvoice3.model_snapshot import (
     CosyVoice3ModelSnapshot,
     parse_hugging_face_checkpoint,
 )
+from speech_dllm.backends.cosyvoice3.prompts import DEFAULT_COSYVOICE3_INSTRUCTION
 from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
 from speech_dllm.backends.cosyvoice3.token_cache_preparation import (
     TOKENIZER_FILENAME,
@@ -69,8 +70,6 @@ from speech_dllm.training import (
     WandbTrackingSink,
     initialize_wandb_from_recipe,
 )
-
-DEFAULT_COSYVOICE3_INSTRUCTION = "You are a helpful assistant.<|endofprompt|>"
 
 
 @dataclass(frozen=True, slots=True)
