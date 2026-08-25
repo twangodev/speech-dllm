@@ -8,6 +8,18 @@ from speech_dllm.evaluation.artifacts import (
 )
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
 from speech_dllm.evaluation.latency import LatencyAccumulator, LatencyMetrics
+from speech_dllm.evaluation.speech_comparison import (
+    SpeechComparisonRunner,
+    SpeechEvaluationObserver,
+    SpeechEvaluationRecord,
+    SpeechEvaluationSummary,
+    SpeechSampleGenerator,
+    SpeechTranscriber,
+)
+from speech_dllm.evaluation.speech_manifest import (
+    SpeechEvaluationCase,
+    SpeechEvaluationManifest,
+)
 from speech_dllm.evaluation.token_metrics import (
     ConfidenceCalibration,
     ConfidenceCalibrationAccumulator,
@@ -37,6 +49,14 @@ __all__ = [
     "LatencyMetrics",
     "LengthError",
     "MaskedTokenRecovery",
+    "SpeechComparisonRunner",
+    "SpeechEvaluationCase",
+    "SpeechEvaluationManifest",
+    "SpeechEvaluationObserver",
+    "SpeechEvaluationRecord",
+    "SpeechEvaluationSummary",
+    "SpeechSampleGenerator",
+    "SpeechTranscriber",
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
     "length_error",

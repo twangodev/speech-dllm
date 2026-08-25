@@ -5,6 +5,7 @@ from speech_dllm.backends.cosyvoice3.conditioning import (
     CosyVoice3Conditioning,
     CosyVoice3RenderConditioning,
 )
+from speech_dllm.backends.cosyvoice3.evaluation_generator import CosyVoice3EvaluationGenerator
 from speech_dllm.backends.cosyvoice3.inference_frontend import (
     CosyVoice3InferenceFrontend,
     CosyVoice3InferenceInput,
@@ -42,6 +43,7 @@ __all__ = [
     "CosyVoice3BatchSpeechTokenizer",
     "CosyVoice3Conditioning",
     "CosyVoice3Denoiser",
+    "CosyVoice3EvaluationGenerator",
     "CosyVoice3InferenceFrontend",
     "CosyVoice3InferenceInput",
     "CosyVoice3InferenceSession",

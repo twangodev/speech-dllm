@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
 from pydantic import TypeAdapter
+
+from speech_dllm.evaluation.json_io import write_json_atomically
 
 
 class ArtifactStatus(str, Enum):
@@ -92,32 +92,10 @@ class GenerationArtifact:
         return payload
 
     def write(self, path: str | Path) -> None:
-        destination = Path(path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        encoded = json.dumps(self.to_json_dict(), sort_keys=True, indent=2) + "\n"
-        _atomic_write_text(destination, encoded)
+        write_json_atomically(path, self.to_json_dict())
 
     @classmethod
     def read(cls, path: str | Path) -> GenerationArtifact:
         source = Path(path)
         payload = json.loads(source.read_text(encoding="utf-8"))
         return TypeAdapter(cls).validate_python(payload)
-
-
-def _atomic_write_text(destination: Path, content: str) -> None:
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=destination.parent,
-        prefix=f".{destination.name}.",
-        suffix=".tmp",
-        text=True,
-    )
-    temporary_path = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_path, destination)
-    except BaseException:
-        temporary_path.unlink(missing_ok=True)
-        raise
