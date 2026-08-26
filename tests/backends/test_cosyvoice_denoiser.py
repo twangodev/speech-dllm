@@ -16,6 +16,7 @@ class FakeQwenCausalLanguageModel(nn.Module):
         super().__init__()
         self.embedding = nn.Embedding(128, hidden_size)
         self.last_attention_mask: torch.Tensor | None = None
+        self.last_inputs_embeds: torch.Tensor | None = None
 
     def get_input_embeddings(self) -> nn.Embedding:
         return self.embedding
@@ -28,6 +29,7 @@ class FakeQwenCausalLanguageModel(nn.Module):
         **kwargs: object,
     ) -> SimpleNamespace:
         self.last_attention_mask = attention_mask
+        self.last_inputs_embeds = inputs_embeds
         return SimpleNamespace(hidden_states=(inputs_embeds,))
 
 
@@ -36,6 +38,7 @@ class FakeCosyVoiceLanguageModel(nn.Module):
         super().__init__()
         hidden_size = 4
         self.sos = 6561
+        self.eos_token = 6562
         self.task_id = 6563
         self.speech_embedding = nn.Embedding(6761, hidden_size)
         self.llm = SimpleNamespace(model=FakeQwenCausalLanguageModel(hidden_size))
@@ -65,5 +68,10 @@ def test_denoiser_returns_only_clean_semantic_logits() -> None:
 
     assert prediction.logits[0].shape == (1, 3, 6561)
     assert native.llm.model.last_attention_mask is not None
-    assert native.llm.model.last_attention_mask.shape == (1, 1, 10, 10)
+    assert native.llm.model.last_attention_mask.shape == (1, 1, 11, 11)
     assert torch.all(native.llm.model.last_attention_mask == 0)
+    assert native.llm.model.last_inputs_embeds is not None
+    torch.testing.assert_close(
+        native.llm.model.last_inputs_embeds[0, -1],
+        native.speech_embedding.weight[native.eos_token],
+    )

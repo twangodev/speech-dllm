@@ -40,6 +40,7 @@ class _NativeCosyVoice3LanguageModel(Protocol):
     llm_decoder: nn.Linear
     llm: _QwenEncoder
     sos: int
+    eos_token: int
     task_id: int
 
 
@@ -81,9 +82,10 @@ class CosyVoice3Denoiser(nn.Module):
             conditioning,
         )
         padded_sequences = pad_sequence(sequences, batch_first=True)
+        attended_tail_lengths = target_lengths + 1
         attention_mask = self.attention.additive_mask(
             prefix_lengths,
-            target_lengths,
+            attended_tail_lengths,
             dtype=padded_sequences.dtype,
             maximum_sequence_length=padded_sequences.shape[1],
         )
@@ -114,6 +116,7 @@ class CosyVoice3Denoiser(nn.Module):
         prefix_lengths: list[int] = []
         target_lengths = valid_target_frames.sum(dim=1).to(torch.int64)
         sos_embedding = speech_embedding(noisy_target_tokens.new_tensor([native.sos]))
+        eos_embedding = speech_embedding(noisy_target_tokens.new_tensor([native.eos_token]))
         task_embedding = speech_embedding(noisy_target_tokens.new_tensor([native.task_id]))
 
         for batch_index in range(noisy_target_tokens.shape[0]):
@@ -136,7 +139,7 @@ class CosyVoice3Denoiser(nn.Module):
                 dim=0,
             )
             target = speech_embedding(noisy_target_tokens[batch_index, :target_length])
-            sequences.append(torch.cat((prefix, target), dim=0))
+            sequences.append(torch.cat((prefix, target, eos_embedding), dim=0))
             prefix_lengths.append(prefix.shape[0])
 
         return (
@@ -177,7 +180,7 @@ class CosyVoice3Denoiser(nn.Module):
 
     def _validate_native_model(self) -> None:
         native = self.native_language_model
-        required = ("speech_embedding", "llm_decoder", "llm", "sos", "task_id")
+        required = ("speech_embedding", "llm_decoder", "llm", "sos", "eos_token", "task_id")
         missing = tuple(name for name in required if not hasattr(native, name))
         if missing:
             raise TypeError(f"native CosyVoice language model is missing {missing}")
