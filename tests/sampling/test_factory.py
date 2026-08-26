@@ -21,6 +21,7 @@ def test_delta_recipe_composes_paper_sampling_policies() -> None:
     assert sampler.maximum_steps == 16
     assert isinstance(sampler.proposal, NucleusTokenProposal)
     assert sampler.proposal.top_p == 0.8
+    assert sampler.proposal.top_k == 25
     assert isinstance(sampler.confidence, SampledTokenProbabilityConfidence)
     assert isinstance(sampler.reveal_schedule, TimeShiftedRevealSchedule)
     assert sampler.reveal_schedule.shift == 0.3

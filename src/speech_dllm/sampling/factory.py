@@ -29,6 +29,7 @@ def sampler_from_recipe(recipe: SamplingRecipe) -> IterativeMaskedSampler[Any]:
             raise ValueError(f"proposal {proposal.name!r} requires top_p")
         resolved_proposal = NucleusTokenProposal(
             top_p=proposal.top_p,
+            top_k=proposal.top_k,
             temperature=proposal.temperature,
         )
     elif proposal.name == "categorical":

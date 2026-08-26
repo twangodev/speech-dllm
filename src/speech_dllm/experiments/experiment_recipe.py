@@ -106,6 +106,7 @@ class LengthRecipe(StrictRecipeModel):
 class ProposalRecipe(StrictRecipeModel):
     name: NonEmptyString
     top_p: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    top_k: int | None = Field(default=None, gt=0)
     temperature: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 

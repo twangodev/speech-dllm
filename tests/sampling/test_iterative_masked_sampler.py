@@ -14,6 +14,7 @@ from speech_dllm.domain import (
 from speech_dllm.sampling import (
     IterativeMaskedSampler,
     LinearRevealSchedule,
+    NucleusTokenProposal,
     TimeShiftedRevealSchedule,
 )
 
@@ -58,6 +59,21 @@ def test_time_shifted_schedule_defers_decisions_and_finishes_at_one() -> None:
     assert shifted.shift == 0.3
     assert shifted.revealed_fraction(1, 4) < linear.revealed_fraction(1, 4)
     assert shifted.revealed_fraction(4, 4) == 1.0
+
+
+def test_nucleus_proposal_respects_the_top_k_candidate_cap() -> None:
+    _, state = make_fully_masked_state()
+    logits = torch.zeros(1, 4, 8)
+    logits[..., 0] = 1.0
+    prediction = CleanTokenDistribution((logits,), state.noisy_tokens.layout)
+
+    proposal = NucleusTokenProposal(top_p=1.0, top_k=1).propose(
+        prediction,
+        state,
+        generator=torch.Generator().manual_seed(4),
+    )
+
+    assert torch.all(proposal.token_ids == 0)
 
 
 def test_time_shifted_sampler_uses_paper_floor_counts() -> None:

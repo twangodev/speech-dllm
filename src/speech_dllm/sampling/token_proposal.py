@@ -81,11 +81,14 @@ class NucleusTokenProposal:
     """Sample from the smallest high-probability prefix whose mass reaches ``top_p``."""
 
     top_p: float = 0.8
+    top_k: int | None = None
     temperature: float = 1.0
 
     def __post_init__(self) -> None:
         if not 0 < self.top_p <= 1:
             raise ValueError("top_p must lie in (0, 1]")
+        if self.top_k is not None and self.top_k <= 0:
+            raise ValueError("top_k must be positive when provided")
         if self.temperature <= 0:
             raise ValueError("temperature must be positive")
 
@@ -104,6 +107,12 @@ class NucleusTokenProposal:
             sorted_probabilities, sorted_ids = full_distribution.sort(dim=-1, descending=True)
             cumulative_before = sorted_probabilities.cumsum(dim=-1) - sorted_probabilities
             retained = cumulative_before < self.top_p
+            if self.top_k is not None:
+                ranks = torch.arange(
+                    sorted_probabilities.shape[-1],
+                    device=sorted_probabilities.device,
+                )
+                retained = retained & (ranks < self.top_k)
             nucleus = sorted_probabilities * retained
             nucleus = nucleus / nucleus.sum(dim=-1, keepdim=True)
             sampled_rank = torch.multinomial(
