@@ -341,6 +341,7 @@ def run_cosyvoice3_training(
         if final_state.global_step % settings.checkpoint_every_steps:
             checkpoint(final_state)
         peak_vram_bytes = int(torch.cuda.max_memory_allocated(selected_device_index))
+        _offload_completed_training_state(model, optimizer)
         if wandb_sink is not None:
             wandb_sink.finish()
             wandb_sink = None
@@ -390,6 +391,20 @@ def _seed_everything(seed: int) -> None:
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
+
+
+def _offload_completed_training_state(
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+) -> None:
+    """Release accelerator residency before potentially slow artifact uploads."""
+
+    model.to(device="cpu")
+    for parameter_state in optimizer.state.values():
+        for name, value in parameter_state.items():
+            if isinstance(value, torch.Tensor):
+                parameter_state[name] = value.cpu()
+    torch.cuda.empty_cache()
 
 
 def _hardware_identity(device: torch.device) -> dict[str, JsonValue]:
