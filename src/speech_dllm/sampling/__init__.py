@@ -21,6 +21,11 @@ from speech_dllm.sampling.denoising_transition import (
 )
 from speech_dllm.sampling.factory import adaptive_policy_from_recipe, sampler_from_recipe
 from speech_dllm.sampling.iterative_masked_sampler import IterativeMaskedSampler
+from speech_dllm.sampling.repeat_span_repair import (
+    IdenticalFrameSpan,
+    MaximalIdenticalFrameRunDetector,
+    RepeatSpanRepairPlan,
+)
 from speech_dllm.sampling.reveal_schedule import (
     CosineRevealSchedule,
     LinearRevealSchedule,
@@ -55,15 +60,18 @@ __all__ = [
     "CosineRevealSchedule",
     "DenoisingTransition",
     "HighestConfidenceTokenTransition",
+    "IdenticalFrameSpan",
     "IterativeMaskedSampler",
     "LinearRevealSchedule",
     "LowestRiskCandidateSelector",
+    "MaximalIdenticalFrameRunDetector",
     "MinimumRiskImprovementCandidateSelector",
     "NormalizedEntropyConfidence",
     "NucleusTokenProposal",
     "PositionContrastiveConfidence",
     "ProbabilityMarginConfidence",
     "ProposedTokens",
+    "RepeatSpanRepairPlan",
     "RetryPolicy",
     "RevealSchedule",
     "RiskScoredCandidate",
