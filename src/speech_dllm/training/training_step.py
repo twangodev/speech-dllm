@@ -64,6 +64,9 @@ class MaskedDenoisingTrainingStep(Generic[ConditioningT]):
 
         metrics = {
             "loss": _as_float(denoising_loss.loss),
+            "loss/mean_per_target_token": _as_float(
+                denoising_loss.mean_loss_per_target_token
+            ),
             "selected_tokens": float(denoising_loss.selected_token_count),
         }
         for index, codebook_loss in enumerate(denoising_loss.per_codebook_loss):

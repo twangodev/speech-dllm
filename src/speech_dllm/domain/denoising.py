@@ -110,12 +110,15 @@ class DenoisingLoss:
     """Scalar optimization loss plus independently reportable diagnostics."""
 
     loss: Tensor
+    mean_loss_per_target_token: Tensor
     selected_token_count: int
     per_codebook_loss: tuple[Tensor, ...]
 
     def __post_init__(self) -> None:
         if self.loss.ndim != 0:
             raise ValueError("DenoisingLoss.loss must be scalar")
+        if self.mean_loss_per_target_token.ndim != 0:
+            raise ValueError("DenoisingLoss.mean_loss_per_target_token must be scalar")
         if self.selected_token_count < 0:
             raise ValueError("selected_token_count cannot be negative")
         if any(loss.ndim != 0 for loss in self.per_codebook_loss):

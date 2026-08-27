@@ -45,6 +45,7 @@ class MaskedCleanTokenCrossEntropy:
         example_weights = self.weighting.weights(noise_levels)
         per_codebook_losses: list[Tensor] = []
         codebook_numerators: list[Tensor] = []
+        weighted_losses_per_example = torch.zeros_like(noise_levels)
 
         for codebook_index, logits in enumerate(prediction.logits):
             safe_targets = torch.where(
@@ -61,31 +62,28 @@ class MaskedCleanTokenCrossEntropy:
             weighted = token_losses * example_weights[:, None]
             per_codebook_losses.append(self._reduce(weighted, selected))
             codebook_numerators.append(weighted.masked_select(selected).sum())
+            weighted_losses_per_example = weighted_losses_per_example + (
+                weighted * selected
+            ).sum(dim=1)
 
         if self.reduction is MaskedTokenReduction.MEAN_OVER_SELECTED_TOKENS:
             numerator = torch.stack(codebook_numerators).sum()
             total = numerator / selected_token_count if selected_token_count else numerator
         else:
-            example_sums = torch.zeros_like(noise_levels)
-            for codebook_index, logits in enumerate(prediction.logits):
-                safe_targets = torch.where(
-                    target.valid_positions,
-                    target.tokens[..., codebook_index],
-                    0,
-                ).long()
-                token_losses = functional.cross_entropy(
-                    logits.transpose(1, 2),
-                    safe_targets,
-                    reduction="none",
-                )
-                selected = prediction_positions.values[..., codebook_index]
-                example_sums = example_sums + (
-                    token_losses * selected * example_weights[:, None]
-                ).sum(dim=1)
-            total = example_sums.mean()
+            total = weighted_losses_per_example.mean()
+
+        target_token_counts = (
+            target.valid_token_positions.values.flatten(start_dim=1).sum(dim=1)
+        )
+        loss_per_target_token = torch.where(
+            target_token_counts > 0,
+            weighted_losses_per_example / target_token_counts.clamp_min(1),
+            torch.zeros_like(weighted_losses_per_example),
+        ).mean()
 
         return DenoisingLoss(
             loss=total,
+            mean_loss_per_target_token=loss_per_target_token,
             selected_token_count=selected_token_count,
             per_codebook_loss=tuple(per_codebook_losses),
         )

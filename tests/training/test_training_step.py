@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from speech_dllm.diffusion import AbsorbingMaskCorruption, MaskedCleanTokenCrossEntropy
@@ -68,6 +69,7 @@ class Objective:
         )
         return SimpleNamespace(
             loss=Scalar(1.25),
+            mean_loss_per_target_token=Scalar(0.75),
             selected_token_count=7,
             per_codebook_loss=(Scalar(1.25),),
         )
@@ -99,6 +101,7 @@ def test_masked_training_step_composes_the_core_contracts() -> None:
     assert result.selected_token_count == 7
     assert result.metrics == {
         "loss": 1.25,
+        "loss/mean_per_target_token": 0.75,
         "selected_tokens": 7.0,
         "loss/codebook_0": 1.25,
     }
@@ -159,3 +162,6 @@ def test_masked_training_step_integrates_with_the_real_diffusion_core() -> None:
     assert result.example_count == 2
     assert result.selected_token_count == 6
     assert result.metrics["loss"] > 0
+    assert result.metrics["loss/mean_per_target_token"] == pytest.approx(
+        torch.log(torch.tensor(4)).item()
+    )

@@ -103,6 +103,7 @@ def test_masked_x0_loss_ignores_fixed_positions() -> None:
 
     assert loss.selected_token_count == 4
     assert loss.loss.item() < 1.0e-6
+    assert loss.mean_loss_per_target_token.item() < 1.0e-6
 
 
 def test_masked_x0_loss_returns_a_differentiable_zero_for_an_empty_selection() -> None:
@@ -121,6 +122,7 @@ def test_masked_x0_loss_returns_a_differentiable_zero_for_an_empty_selection() -
 
     assert loss.selected_token_count == 0
     assert loss.loss.item() == 0
+    assert loss.mean_loss_per_target_token.item() == 0
     loss.loss.backward()
     assert logits.grad is not None and not logits.grad.any()
 
@@ -149,3 +151,4 @@ def test_masked_x0_loss_does_not_interpret_padding_as_a_class_id() -> None:
     )
 
     assert torch.isfinite(loss.loss)
+    assert torch.isfinite(loss.mean_loss_per_target_token)
