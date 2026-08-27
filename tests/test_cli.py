@@ -10,6 +10,7 @@ from speech_dllm.evaluation import (
     ArtifactStatus,
     EvaluationCase,
     GenerationArtifact,
+    SpeechEvaluationAcceptancePolicy,
     SpeechEvaluationSummary,
 )
 
@@ -304,3 +305,52 @@ def test_evaluate_command_selects_native_autoregressive_generator(
     _, generator_arguments = observed["generator"]
     assert generator_arguments["device"] == "cuda"
     assert observed["similarity_scorer"]["device"] == "cuda"
+
+
+def test_compare_evaluations_command_enforces_visible_policy(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    baseline = tmp_path / "baseline"
+    candidate.mkdir()
+    baseline.mkdir()
+    observed: dict[str, object] = {}
+
+    class FakeVerdict:
+        passed = False
+
+        def model_dump(self, *, mode: str) -> dict[str, object]:
+            assert mode == "json"
+            return {"passed": self.passed}
+
+    def compare(
+        candidate_directory: Path,
+        baseline_directory: Path,
+        *,
+        policy: SpeechEvaluationAcceptancePolicy,
+    ) -> FakeVerdict:
+        observed["directories"] = (candidate_directory, baseline_directory)
+        observed["policy"] = policy
+        return FakeVerdict()
+
+    monkeypatch.setattr("speech_dllm.cli.compare_speech_evaluation_runs", compare)
+    result = CliRunner().invoke(
+        app,
+        [
+            "compare-evaluations",
+            str(candidate),
+            str(baseline),
+            "--max-wer-regression-pp",
+            "0.25",
+            "--max-median-duration-ratio",
+            "1.05",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert '"passed": false' in result.output
+    policy = observed["policy"]
+    assert isinstance(policy, SpeechEvaluationAcceptancePolicy)
+    assert policy.maximum_word_error_rate_regression == 0.0025
+    assert policy.maximum_median_duration_ratio == 1.05

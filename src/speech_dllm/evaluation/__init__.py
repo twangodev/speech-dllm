@@ -8,6 +8,13 @@ from speech_dllm.evaluation.artifacts import (
 )
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
 from speech_dllm.evaluation.latency import LatencyAccumulator, LatencyMetrics
+from speech_dllm.evaluation.run_comparison import (
+    SpeechEvaluationAcceptanceCheck,
+    SpeechEvaluationAcceptancePolicy,
+    SpeechEvaluationComparison,
+    SpeechEvaluationVerdict,
+    compare_speech_evaluation_runs,
+)
 from speech_dllm.evaluation.seed_tts import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REPOSITORY,
@@ -77,16 +84,21 @@ __all__ = [
     "SeedTtsWavLmSpeakerSimilarity",
     "SpeakerSimilarityScorer",
     "SpeechComparisonRunner",
+    "SpeechEvaluationAcceptanceCheck",
+    "SpeechEvaluationAcceptancePolicy",
     "SpeechEvaluationCase",
+    "SpeechEvaluationComparison",
     "SpeechEvaluationManifest",
     "SpeechEvaluationObserver",
     "SpeechEvaluationRecord",
     "SpeechEvaluationSummary",
+    "SpeechEvaluationVerdict",
     "SpeechSampleGenerator",
     "SpeechTranscriber",
     "WandbSpeechEvaluationObserver",
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
+    "compare_speech_evaluation_runs",
     "length_error",
     "masked_token_recovery",
     "seed_tts_english_word_error_rate",

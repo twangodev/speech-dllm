@@ -43,9 +43,11 @@ from speech_dllm.evaluation import (
     SeedTtsEvaluationSet,
     SeedTtsWavLmSpeakerSimilarity,
     SpeechComparisonRunner,
+    SpeechEvaluationAcceptancePolicy,
     SpeechEvaluationManifest,
     WandbSpeechEvaluationObserver,
     WhisperLargeV3Transcriber,
+    compare_speech_evaluation_runs,
 )
 from speech_dllm.experiments.recipe_loading import load_recipe, with_sampling_steps
 from speech_dllm.runtime import (
@@ -83,9 +85,7 @@ DEFAULT_S3PRL_ROOT = DEFAULT_DATA_ROOT / "upstreams" / "s3prl"
 DEFAULT_WAVLM_SV_CHECKPOINT = (
     DEFAULT_DATA_ROOT / "models" / "wavlm-large-sv" / "wavlm_large_finetune.pth"
 )
-DEFAULT_S3PRL_WAVLM_CHECKPOINT = (
-    DEFAULT_DATA_ROOT / "models" / "wavlm-large-sv" / "wavlm_large.pt"
-)
+DEFAULT_S3PRL_WAVLM_CHECKPOINT = DEFAULT_DATA_ROOT / "models" / "wavlm-large-sv" / "wavlm_large.pt"
 DEFAULT_LIBRITTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "libritts" / "LibriTTS"
 DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
 DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
@@ -728,6 +728,89 @@ def evaluate_speech(
     if observer is not None:
         observer.finish()
     console.print_json(json.dumps(summary.model_dump(mode="json")))
+
+
+@app.command("compare-evaluations")
+def compare_evaluations(
+    candidate_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Candidate evaluation directory containing paired records.",
+        ),
+    ],
+    baseline_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Matched baseline evaluation directory.",
+        ),
+    ],
+    maximum_wer_regression_percentage_points: Annotated[
+        float,
+        typer.Option(
+            "--max-wer-regression-pp",
+            min=0,
+            help="Largest acceptable absolute WER regression in percentage points.",
+        ),
+    ] = 0.5,
+    minimum_speaker_similarity_delta: Annotated[
+        float,
+        typer.Option(
+            "--min-speaker-similarity-delta",
+            help="Largest acceptable mean speaker-similarity reduction.",
+        ),
+    ] = -0.02,
+    minimum_median_duration_ratio: Annotated[
+        float,
+        typer.Option(
+            "--min-median-duration-ratio",
+            min=0.01,
+            help="Fast-side pacing floor relative to the baseline.",
+        ),
+    ] = 0.80,
+    maximum_median_duration_ratio: Annotated[
+        float,
+        typer.Option(
+            "--max-median-duration-ratio",
+            min=0.01,
+            help="Slow-side median pacing ceiling.",
+        ),
+    ] = 1.10,
+    maximum_p95_duration_ratio: Annotated[
+        float,
+        typer.Option(
+            "--max-p95-duration-ratio",
+            min=0.01,
+            help="Slow-tail p95 pacing ceiling.",
+        ),
+    ] = 1.35,
+    report_only: Annotated[
+        bool,
+        typer.Option(help="Report failed checks without returning a nonzero exit code."),
+    ] = False,
+) -> None:
+    """Gate quality gains on matched speech pacing instead of WER alone."""
+
+    policy = SpeechEvaluationAcceptancePolicy(
+        maximum_word_error_rate_regression=(maximum_wer_regression_percentage_points / 100),
+        minimum_speaker_similarity_delta=minimum_speaker_similarity_delta,
+        minimum_median_duration_ratio=minimum_median_duration_ratio,
+        maximum_median_duration_ratio=maximum_median_duration_ratio,
+        maximum_p95_duration_ratio=maximum_p95_duration_ratio,
+    )
+    verdict = compare_speech_evaluation_runs(
+        candidate_directory,
+        baseline_directory,
+        policy=policy,
+    )
+    console.print_json(json.dumps(verdict.model_dump(mode="json")))
+    if not verdict.passed and not report_only:
+        raise typer.Exit(1)
 
 
 def _repository_root() -> Path:
