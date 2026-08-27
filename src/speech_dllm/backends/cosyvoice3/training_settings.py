@@ -24,7 +24,7 @@ class CosyVoice3TrainingSettings(BaseModel):
     adam_beta2: float = Field(default=0.999, gt=0, lt=1)
     adam_epsilon: float = Field(default=1e-8, gt=0)
     scheduler: Literal["constant_with_linear_warmup"] = "constant_with_linear_warmup"
-    max_gradient_norm: float = Field(default=1.0, gt=0)
+    max_gradient_norm: float | None = Field(default=1.0, gt=0)
     log_every_steps: int = Field(default=10, gt=0)
     checkpoint_every_steps: int = Field(default=1000, gt=0)
 

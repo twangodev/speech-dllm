@@ -26,3 +26,9 @@ def test_gradient_checkpointing_finds_the_adapted_transformer() -> None:
 
 def test_mixed_precision_training_keeps_optimizer_parameters_in_fp32() -> None:
     assert CosyVoice3TrainingSettings().parameter_dtype is torch.float32
+
+
+def test_gradient_clipping_can_be_disabled_explicitly() -> None:
+    settings = CosyVoice3TrainingSettings(max_gradient_norm=None)
+
+    assert settings.max_gradient_norm is None

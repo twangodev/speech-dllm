@@ -1,0 +1,27 @@
+extends: ../../papers/delta_tts/oracle_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-unclipped-calibration
+  seed: 42
+  description: DELTA-style CosyVoice3 adaptation without global gradient clipping
+  tags: [calibration, delta-tts, optimization, unclipped]
+
+optimization:
+  max_steps: 5000
+  parameters:
+    max_gradient_norm: null
+    checkpoint_every_steps: 500
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-optimization-calibration
+    job_type: gradient-calibration
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: controlled-deviation
+    declared_deviations:
+      - Global gradient clipping is disabled because the paper does not report a clipping policy.
+      - Total updates and checkpoint cadence are shortened for checkpoint-curve calibration.
