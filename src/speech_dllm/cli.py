@@ -53,6 +53,7 @@ from speech_dllm.evaluation import (
     SpeechEvaluationManifest,
     WandbSpeechEvaluationObserver,
     WhisperLargeV3Transcriber,
+    analyze_sampling_traces,
     assess_reference_pacing,
     compare_speech_evaluation_runs,
     export_benchmark_audio,
@@ -1010,6 +1011,31 @@ def score_reference_pacing_command(
     report = score_reference_pacing(
         evaluation_directory,
         manifest_path,
+        generation_seed=generation_seed,
+        output_path=output,
+    )
+    console.print_json(json.dumps(report.summary.model_dump(mode="json")))
+
+
+@app.command("analyze-sampling-traces")
+def analyze_sampling_traces_command(
+    evaluation_directory: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, readable=True),
+    ],
+    generation_seed: Annotated[
+        int | None,
+        typer.Option(min=0, help="Optional generation seed; defaults to every sample."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Report path; defaults inside the evaluation directory."),
+    ] = None,
+) -> None:
+    """Analyze confidence ordering and token collapse in sampling traces."""
+
+    report = analyze_sampling_traces(
+        evaluation_directory,
         generation_seed=generation_seed,
         output_path=output,
     )

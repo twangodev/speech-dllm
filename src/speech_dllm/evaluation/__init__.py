@@ -39,6 +39,13 @@ from speech_dllm.evaluation.run_comparison import (
     SpeechEvaluationVerdict,
     compare_speech_evaluation_runs,
 )
+from speech_dllm.evaluation.sampling_trace_analysis import (
+    SamplingStepAnalysis,
+    SamplingTraceAnalysisReport,
+    SamplingTraceRecord,
+    SamplingTraceSummary,
+    analyze_sampling_traces,
+)
 from speech_dllm.evaluation.seed_tts import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REPOSITORY,
@@ -114,6 +121,10 @@ __all__ = [
     "ReferencePacingReport",
     "ReferencePacingSummary",
     "ReferencePacingVerdict",
+    "SamplingStepAnalysis",
+    "SamplingTraceAnalysisReport",
+    "SamplingTraceRecord",
+    "SamplingTraceSummary",
     "SeedTtsEvaluationSet",
     "SeedTtsManifestMaterialization",
     "SeedTtsWavLmSpeakerSimilarity",
@@ -134,6 +145,7 @@ __all__ = [
     "WandbSpeechEvaluationObserver",
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
+    "analyze_sampling_traces",
     "assess_reference_pacing",
     "compare_speech_evaluation_runs",
     "export_benchmark_audio",
