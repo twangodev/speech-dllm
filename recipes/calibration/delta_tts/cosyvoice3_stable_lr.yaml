@@ -1,0 +1,29 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-stable-lr-calibration
+  seed: 42
+  description: DELTA-style CosyVoice3 optimization-stability calibration
+  tags: [calibration, delta-tts, learning-rate]
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 1000
+  max_steps: 5000
+  parameters:
+    checkpoint_every_steps: 500
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-lr-calibration
+    job_type: optimization-calibration
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: controlled-deviation
+    declared_deviations:
+      - Character weights are explicit framework parameters because the paper does not fully specify them.
+      - Learning rate is reduced to test the post-warmup instability observed at the paper rate.
+      - Total updates and checkpoint cadence are shortened for checkpoint-curve calibration.
