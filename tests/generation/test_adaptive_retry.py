@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from speech_dllm.generation import AdaptiveCandidateGenerator
+from speech_dllm.generation import AdaptiveCandidateGenerator, GenerationSeedSequence
 from speech_dllm.sampling import (
     AdaptiveSamplingPolicy,
     AdjacentRepeatRiskScorer,
@@ -95,3 +95,20 @@ def test_adaptive_generation_rejects_invalid_seed(seed: object) -> None:
             candidate_factory=str,
             feature_extractor=lambda _: SamplingRiskFeatures(0),
         )
+
+
+def test_generation_seed_sequence_derives_independent_bounded_seeds() -> None:
+    seeds = GenerationSeedSequence(initial_seed=1986, seed_stride=1_000_003)
+
+    assert [seeds.seed_for(index) for index in range(3)] == [
+        1986,
+        1_001_989,
+        2_001_992,
+    ]
+
+
+@pytest.mark.parametrize("stride", (0, -1, True))
+def test_generation_seed_sequence_requires_a_positive_integer_stride(stride: object) -> None:
+    error_type = TypeError if stride is True else ValueError
+    with pytest.raises(error_type):
+        GenerationSeedSequence(7, stride)  # type: ignore[arg-type]

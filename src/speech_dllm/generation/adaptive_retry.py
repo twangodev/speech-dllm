@@ -19,6 +19,27 @@ MAXIMUM_GENERATION_SEED = 2**63 - 1
 
 
 @dataclass(frozen=True, slots=True)
+class GenerationSeedSequence:
+    """Deterministically derive independent signed-64-bit generation seeds."""
+
+    initial_seed: int
+    seed_stride: int
+
+    def __post_init__(self) -> None:
+        _require_generation_seed(self.initial_seed)
+        _require_non_negative_integer(self.seed_stride, "seed_stride")
+        if self.seed_stride == 0:
+            raise ValueError("seed_stride must be positive")
+
+    def seed_for(self, attempt_index: int) -> int:
+        _require_non_negative_integer(attempt_index, "attempt_index")
+        seed = self.initial_seed + attempt_index * self.seed_stride
+        if seed > MAXIMUM_GENERATION_SEED:
+            raise ValueError("adaptive retry seed exceeds the supported signed 64-bit range")
+        return seed
+
+
+@dataclass(frozen=True, slots=True)
 class AdaptiveGenerationAttempt(Generic[CandidateT]):
     """One independently seeded candidate and its inference-only risk evidence."""
 
@@ -76,14 +97,11 @@ class AdaptiveCandidateGenerator(Generic[CandidateT]):
     ) -> AdaptiveGenerationResult[CandidateT]:
         _require_generation_seed(initial_seed)
         attempts: list[AdaptiveGenerationAttempt[CandidateT]] = []
+        seeds = GenerationSeedSequence(initial_seed, self.policy.seed_stride)
 
         while True:
             attempt_index = len(attempts)
-            attempt_seed = _generation_seed(
-                initial_seed,
-                attempt_index=attempt_index,
-                seed_stride=self.policy.seed_stride,
-            )
+            attempt_seed = seeds.seed_for(attempt_index)
             attempt_started = perf_counter()
             candidate = candidate_factory(attempt_seed)
             features = feature_extractor(candidate)
@@ -114,13 +132,6 @@ class AdaptiveCandidateGenerator(Generic[CandidateT]):
                     attempts=tuple(attempts),
                     selected_attempt_index=selected_attempt_index,
                 )
-
-
-def _generation_seed(initial_seed: int, *, attempt_index: int, seed_stride: int) -> int:
-    seed = initial_seed + attempt_index * seed_stride
-    if seed > MAXIMUM_GENERATION_SEED:
-        raise ValueError("adaptive retry seed exceeds the supported signed 64-bit range")
-    return seed
 
 
 def _require_generation_seed(value: object) -> None:

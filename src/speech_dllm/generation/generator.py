@@ -10,7 +10,12 @@ import torch
 from torch import Generator, Tensor
 
 from speech_dllm.contracts import SpeechDenoiser, TokenLatticeCompleter, WaveformRenderer
-from speech_dllm.domain import CorruptedSpeechTokenLattice, DenoisingState, SpeechTokenLayout
+from speech_dllm.domain import (
+    CorruptedSpeechTokenLattice,
+    DenoisingState,
+    SpeechTokenLayout,
+    TokenPositionMask,
+)
 from speech_dllm.domain.sampling_trace import SamplingTrace
 from speech_dllm.domain.token_generation_stages import (
     CodecCompleteSpeechTokenLattice,
@@ -169,6 +174,38 @@ class SpeechGenerator(Generic[DenoiserConditioningT, CompletionConditioningT, Re
             rendering_seconds=rendering_seconds,
         )
 
+    def repair_tokens(
+        self,
+        token_generation: SpeechTokenGenerationResult,
+        repair_positions: TokenPositionMask,
+        *,
+        denoiser_conditioning: DenoiserConditioningT,
+        repair_sampler: IterativeMaskedSampler[DenoiserConditioningT],
+        random_generator: Generator | None = None,
+        record_trace: bool = False,
+    ) -> SpeechTokenGenerationResult:
+        """Resample selected token positions while preserving every surrounding token."""
+
+        initial_state = _partially_masked_state(
+            token_generation.generated_tokens,
+            repair_positions,
+        )
+        _synchronize(initial_state.noisy_tokens.tokens.device)
+        denoising_started = perf_counter()
+        sampling_result = repair_sampler.sample(
+            self.denoiser,
+            initial_state,
+            denoiser_conditioning,
+            generator=random_generator,
+            record_trace=record_trace,
+        )
+        _synchronize(initial_state.noisy_tokens.tokens.device)
+        return SpeechTokenGenerationResult(
+            generated_tokens=GeneratedSpeechTokenLattice(sampling_result.tokens),
+            trace=sampling_result.trace,
+            denoising_seconds=perf_counter() - denoising_started,
+        )
+
 
 def _fully_masked_state(
     target_lengths: Tensor,
@@ -209,6 +246,24 @@ def _fully_masked_state(
             dtype=torch.float32,
             device=target_lengths.device,
         ),
+    )
+
+
+def _partially_masked_state(
+    token_generation: GeneratedSpeechTokenLattice,
+    repair_positions: TokenPositionMask,
+) -> DenoisingState:
+    lattice = token_generation.lattice
+    if repair_positions.shape != lattice.tokens.shape:
+        raise ValueError("repair_positions must match generated speech tokens")
+    remasked_counts = repair_positions.count()
+    if not bool(torch.any(remasked_counts > 0).item()):
+        raise ValueError("repair_positions must select at least one valid token")
+    valid_token_counts = lattice.valid_token_positions.count()
+    noise_levels = (remasked_counts / valid_token_counts.clamp_min(1)).to(dtype=torch.float32)
+    return DenoisingState(
+        noisy_tokens=lattice.corrupt(repair_positions),
+        noise_levels=noise_levels,
     )
 
 

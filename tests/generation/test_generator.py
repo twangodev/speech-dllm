@@ -1,14 +1,17 @@
 from fractions import Fraction
 
+import pytest
 import torch
 from torch import Tensor
 
 from speech_dllm.domain import (
+    CleanSpeechTokenLattice,
     CleanTokenDistribution,
     CodebookRole,
     CodebookSpec,
     DenoisingState,
     SpeechTokenLayout,
+    TokenPositionMask,
 )
 from speech_dllm.domain.token_generation_stages import (
     CodecCompleteSpeechTokenLattice,
@@ -143,3 +146,46 @@ def test_generator_exposes_tokens_before_rendering() -> None:
 
     assert result.waveforms.tolist() == [[1.0, 2.0, 3.0, 4.0]]
     assert renderer.render_count == 1
+
+
+def test_generator_repairs_only_selected_positions_without_rendering() -> None:
+    layout = SpeechTokenLayout(
+        codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 8, mask_token_id=9),),
+        frame_rate_hz=Fraction(25, 1),
+    )
+    renderer = TokenWaveformRenderer()
+    generator = SpeechGenerator[object, object, object](
+        generated_layout=layout,
+        denoiser=PositionDenoiser(layout),
+        sampler=IterativeMaskedSampler(maximum_steps=2),
+        lattice_completer=IdentityCompleter(layout),
+        waveform_renderer=renderer,
+    )
+    initial_lattice = CleanSpeechTokenLattice(
+        tokens=torch.tensor([[[7], [7], [7], [4]]]),
+        valid_positions=torch.ones((1, 4), dtype=torch.bool),
+        layout=layout,
+    )
+    initial = SpeechTokenGenerationResult(
+        generated_tokens=GeneratedSpeechTokenLattice(initial_lattice),
+        trace=None,
+        denoising_seconds=0.1,
+    )
+    repair_values = torch.zeros_like(initial_lattice.tokens, dtype=torch.bool)
+    repair_values[:, :3] = True
+
+    repaired = generator.repair_tokens(
+        initial,
+        TokenPositionMask(repair_values),
+        denoiser_conditioning=object(),
+        repair_sampler=IterativeMaskedSampler(maximum_steps=2),
+        random_generator=torch.Generator().manual_seed(11),
+        record_trace=True,
+    )
+
+    assert repaired.generated_tokens.lattice.tokens.tolist() == [[[1], [2], [3], [4]]]
+    assert repaired.trace is not None
+    assert [step.noise_levels_after.item() for step in repaired.trace.steps] == pytest.approx(
+        [0.5, 0.0]
+    )
+    assert renderer.render_count == 0
