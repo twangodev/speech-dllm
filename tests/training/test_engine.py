@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from typing import Any
 
 from speech_dllm.training.engine import TrainingLoop, TrainingLoopConfig, TrainingState
+from speech_dllm.training.metrics import MetricEvent
 from speech_dllm.training.training_step import TrainingStepResult
 
 
@@ -17,10 +18,11 @@ class FakeRuntime:
     def backward(self, loss: float) -> None:
         self.backward_values.append(loss)
 
-    def clip_grad_norm_(self, parameters: Any, max_norm: float) -> None:
+    def clip_grad_norm_(self, parameters: Any, max_norm: float) -> float:
         list(parameters)
         assert max_norm == 1.0
         self.clip_calls += 1
+        return 2.5
 
     def no_sync(self, model: Any, *, enabled: bool) -> Any:
         return nullcontext()
@@ -53,6 +55,7 @@ class FakeOptimizer:
     def __init__(self) -> None:
         self.steps = 0
         self.zeroes = 0
+        self.param_groups = [{"lr": 0.01}]
 
     def step(self) -> None:
         self.steps += 1
@@ -69,6 +72,14 @@ class FakeEpochBatchSource:
     def batches_for_epoch(self, epoch: int) -> list[float]:
         self.requested_epochs.append(epoch)
         return [float(epoch + 1)]
+
+
+class RecordingMetricSink:
+    def __init__(self) -> None:
+        self.events: list[MetricEvent] = []
+
+    def write(self, event: MetricEvent) -> None:
+        self.events.append(event)
 
 
 def test_training_loop_accumulates_exactly_before_each_update() -> None:
@@ -138,3 +149,29 @@ def test_training_loop_requests_explicit_epochs_from_epoch_batch_sources() -> No
 
     assert source.requested_epochs == [0, 1, 2]
     assert state.epoch == 2
+
+
+def test_training_loop_reports_gradient_norm_and_applied_learning_rate() -> None:
+    metrics = RecordingMetricSink()
+    loop = TrainingLoop(
+        config=TrainingLoopConfig(max_steps=1, log_every_steps=1),
+        runtime=FakeRuntime(),
+        model=FakeModel(),
+        optimizer=FakeOptimizer(),
+        training_batches=[1.0],
+        training_step=lambda value: TrainingStepResult(
+            loss=value,
+            metrics={"loss": value},
+            example_count=1,
+            selected_token_count=1,
+        ),
+        metric_writer=metrics,
+    )
+
+    loop.run()
+
+    assert metrics.events[0].metrics == {
+        "gradient_norm": 2.5,
+        "learning_rate": 0.01,
+        "loss": 1.0,
+    }

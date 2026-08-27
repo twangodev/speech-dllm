@@ -155,8 +155,14 @@ class TrainingLoop:
             if accumulated_batches < self.config.gradient_accumulation_steps:
                 continue
 
+            gradient_norm: float | None = None
             if self.config.max_gradient_norm is not None:
-                self.runtime.clip_grad_norm_(self.model.parameters(), self.config.max_gradient_norm)
+                clipped_gradient_norm = self.runtime.clip_grad_norm_(
+                    self.model.parameters(),
+                    self.config.max_gradient_norm,
+                )
+                gradient_norm = _loss_value(clipped_gradient_norm)
+            learning_rate = _shared_optimizer_learning_rate(self.optimizer)
             self.optimizer.step()
             if self.scheduler is not None:
                 self.scheduler.step()
@@ -166,6 +172,10 @@ class TrainingLoop:
             averaged_metrics = {
                 name: value / accumulated_batches for name, value in metrics_sum.items()
             }
+            if gradient_norm is not None:
+                averaged_metrics["gradient_norm"] = gradient_norm
+            if learning_rate is not None:
+                averaged_metrics["learning_rate"] = learning_rate
             self._after_update(state, averaged_metrics)
             metrics_sum.clear()
             accumulated_batches = 0
@@ -241,6 +251,14 @@ def _loss_value(loss: Any) -> float:
     detached = loss.detach() if hasattr(loss, "detach") else loss
     scalar = detached.item() if hasattr(detached, "item") else detached
     return float(scalar)
+
+
+def _shared_optimizer_learning_rate(optimizer: Any) -> float | None:
+    parameter_groups = getattr(optimizer, "param_groups", None)
+    if not parameter_groups:
+        return None
+    learning_rates = {float(group["lr"]) for group in parameter_groups}
+    return learning_rates.pop() if len(learning_rates) == 1 else None
 
 
 def _is_due(step: int, interval: int | None) -> bool:
