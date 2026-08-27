@@ -52,6 +52,42 @@ def test_gate_reference_pacing_command_accepts_reference_matched_report(
     assert '"passed": true' in result.output
 
 
+def test_gate_reference_pacing_command_reports_missing_control_audio(
+    tmp_path: Path,
+) -> None:
+    report_path = tmp_path / "reference-pacing.json"
+    ReferencePacingReport(
+        records=(),
+        summary=ReferencePacingSummary(
+            evaluation_directory=tmp_path / "evaluation",
+            manifest_digest="manifest",
+            generation_seed=7,
+            sample_count=10,
+            reference_sample_count=0,
+            mean_generated_characters_per_second=9.5,
+            mean_prompt_characters_per_second=9.0,
+            mean_reference_characters_per_second=None,
+            prompt_generation_rate_correlation=0.6,
+            prompt_reference_rate_correlation=None,
+            reference_generation_rate_correlation=None,
+            mean_absolute_relative_duration_error=None,
+            mean_generated_to_reference_duration_ratio=None,
+            p05_generated_to_reference_duration_ratio=None,
+            p50_generated_to_reference_duration_ratio=None,
+            p95_generated_to_reference_duration_ratio=None,
+        ),
+    ).write(report_path)
+
+    result = CliRunner().invoke(
+        app,
+        ["gate-reference-pacing", str(report_path), "--report-only"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert '"passed": false' in result.output
+    assert result.output.count('"skipped": true') == 6
+
+
 def test_train_command_runs_synthetic_recipe(tmp_path: Path) -> None:
     run_directory = tmp_path / "cli-run"
     result = CliRunner().invoke(

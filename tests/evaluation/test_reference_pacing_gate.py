@@ -11,8 +11,8 @@ from speech_dllm.evaluation import (
 )
 
 
-def _summary(**overrides: float | int | str | Path) -> ReferencePacingSummary:
-    payload: dict[str, float | int | str | Path] = {
+def _summary(**overrides: object) -> ReferencePacingSummary:
+    payload: dict[str, object] = {
         "evaluation_directory": Path("evaluation"),
         "manifest_digest": "manifest",
         "generation_seed": 7,
@@ -55,6 +55,27 @@ def test_reference_pacing_gate_rejects_rushed_and_slow_tails() -> None:
     assert "p05_generated_to_reference_duration_ratio" in failed_metrics
     assert "p95_generated_to_reference_duration_ratio" in failed_metrics
     assert "mean_absolute_relative_duration_error" in failed_metrics
+
+
+def test_reference_pacing_gate_reports_missing_control_audio_as_skipped() -> None:
+    verdict = assess_reference_pacing(
+        _summary(
+            reference_sample_count=0,
+            mean_reference_characters_per_second=None,
+            prompt_reference_rate_correlation=None,
+            reference_generation_rate_correlation=None,
+            mean_absolute_relative_duration_error=None,
+            mean_generated_to_reference_duration_ratio=None,
+            p05_generated_to_reference_duration_ratio=None,
+            p50_generated_to_reference_duration_ratio=None,
+            p95_generated_to_reference_duration_ratio=None,
+        )
+    )
+
+    assert not verdict.passed
+    assert all(check.skipped for check in verdict.checks)
+    assert all(check.observed is None for check in verdict.checks)
+    assert all(not check.passed for check in verdict.checks)
 
 
 def test_reference_pacing_policy_rejects_inverted_quantile_bounds() -> None:

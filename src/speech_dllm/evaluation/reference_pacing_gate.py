@@ -50,6 +50,14 @@ def assess_reference_pacing(
     """Gate pacing against matched real speech rather than a potentially rushed baseline."""
 
     resolved_policy = policy or ReferencePacingAcceptancePolicy()
+    if summary.reference_sample_count == 0:
+        checks = _missing_reference_checks(resolved_policy)
+        return ReferencePacingVerdict(
+            summary=summary,
+            policy=resolved_policy,
+            checks=checks,
+            passed=False,
+        )
     p05_ratio = _required_metric(summary.p05_generated_to_reference_duration_ratio, "p05")
     p50_ratio = _required_metric(summary.p50_generated_to_reference_duration_ratio, "p50")
     p95_ratio = _required_metric(summary.p95_generated_to_reference_duration_ratio, "p95")
@@ -104,6 +112,53 @@ def assess_reference_pacing(
         policy=resolved_policy,
         checks=checks,
         passed=all(check.passed for check in checks),
+    )
+
+
+def _missing_reference_checks(
+    policy: ReferencePacingAcceptancePolicy,
+) -> tuple[SpeechEvaluationAcceptanceCheck, ...]:
+    return tuple(
+        SpeechEvaluationAcceptanceCheck(
+            metric=metric,
+            observed=None,
+            relation=relation,
+            threshold=threshold,
+            passed=False,
+            skipped=True,
+        )
+        for metric, relation, threshold in (
+            (
+                "p05_generated_to_reference_duration_ratio",
+                ">=",
+                policy.minimum_p05_duration_ratio,
+            ),
+            (
+                "p50_generated_to_reference_duration_ratio",
+                ">=",
+                policy.minimum_median_duration_ratio,
+            ),
+            (
+                "p50_generated_to_reference_duration_ratio",
+                "<=",
+                policy.maximum_median_duration_ratio,
+            ),
+            (
+                "p95_generated_to_reference_duration_ratio",
+                "<=",
+                policy.maximum_p95_duration_ratio,
+            ),
+            (
+                "mean_absolute_relative_duration_error",
+                "<=",
+                policy.maximum_mean_absolute_relative_duration_error,
+            ),
+            (
+                "reference_generation_rate_correlation",
+                ">=",
+                policy.minimum_reference_rate_correlation,
+            ),
+        )
     )
 
 
