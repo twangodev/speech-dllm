@@ -3,9 +3,13 @@ from pathlib import Path
 import pytest
 
 from speech_dllm.experiments import load_recipe
-from speech_dllm.experiments.experiment_recipe import AdaptiveSamplingRecipe
+from speech_dllm.experiments.experiment_recipe import (
+    AdaptiveRepairRecipe,
+    AdaptiveSamplingRecipe,
+)
 from speech_dllm.sampling import (
     AdjacentRepeatRiskScorer,
+    LinearRevealSchedule,
     LowestRiskCandidateSelector,
     MinimumRiskImprovementCandidateSelector,
     NucleusTokenProposal,
@@ -13,6 +17,7 @@ from speech_dllm.sampling import (
     SampledTokenProbabilityConfidence,
     TimeShiftedRevealSchedule,
     adaptive_policy_from_recipe,
+    repair_sampler_from_recipe,
     sampler_from_recipe,
 )
 
@@ -116,3 +121,56 @@ def test_lowest_risk_recipe_rejects_minimum_improvement_option() -> None:
 
     with pytest.raises(ValueError, match="does not accept minimum_risk_improvement"):
         adaptive_policy_from_recipe(recipe)
+
+
+def repeat_span_repair_recipe() -> AdaptiveRepairRecipe:
+    return AdaptiveRepairRecipe.model_validate(
+        {
+            "name": "repeat_span_remask",
+            "minimum_run_frames": 3,
+            "sampling_steps": 4,
+            "schedule": "linear",
+        }
+    )
+
+
+def test_repair_recipe_derives_bounded_sampler_without_replacing_base_policies() -> None:
+    base_sampler = sampler_from_recipe(
+        load_recipe(
+            REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml"
+        ).recipe.sampling
+    )
+
+    repair_sampler = repair_sampler_from_recipe(base_sampler, repeat_span_repair_recipe())
+
+    assert repair_sampler is not None
+    assert repair_sampler.maximum_steps == 4
+    assert isinstance(repair_sampler.reveal_schedule, LinearRevealSchedule)
+    assert repair_sampler.proposal is base_sampler.proposal
+    assert repair_sampler.confidence is base_sampler.confidence
+    assert repair_sampler.transition is base_sampler.transition
+    assert repair_sampler.termination is base_sampler.termination
+    assert repair_sampler_from_recipe(base_sampler, None) is None
+
+
+@pytest.mark.parametrize(
+    ("update", "message"),
+    (
+        ({"name": "learned_repair"}, "repair strategy"),
+        ({"schedule": "cosine"}, "repair schedule"),
+        ({"parameters": {"future_option": 1}}, "unsupported parameters: future_option"),
+    ),
+)
+def test_repair_sampler_rejects_unsupported_configuration(
+    update: dict[str, object],
+    message: str,
+) -> None:
+    base_sampler = sampler_from_recipe(
+        load_recipe(
+            REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml"
+        ).recipe.sampling
+    )
+    recipe = repeat_span_repair_recipe().model_copy(update=update)
+
+    with pytest.raises(ValueError, match=message):
+        repair_sampler_from_recipe(base_sampler, recipe)

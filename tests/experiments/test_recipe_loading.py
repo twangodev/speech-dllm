@@ -137,6 +137,77 @@ def test_minimum_risk_improvement_selection_requires_a_positive_typed_margin() -
         ExperimentRecipe.model_validate(payload)
 
 
+def test_repeat_span_repair_configuration_is_typed_and_bounded() -> None:
+    payload = _base_recipe()
+    sampling = payload["sampling"]
+    assert isinstance(sampling, dict)
+    sampling["adaptive"] = {
+        "risk": {"name": "adjacent_repeat"},
+        "retry": {
+            "name": "risk_threshold",
+            "risk_threshold": 0.25,
+            "maximum_retries": 1,
+        },
+        "selection": {"name": "lowest_risk"},
+        "repair": {
+            "name": "repeat_span_remask",
+            "minimum_run_frames": 3,
+            "sampling_steps": 4,
+            "schedule": "linear",
+        },
+    }
+
+    recipe = ExperimentRecipe.model_validate(payload)
+
+    assert recipe.sampling.adaptive is not None
+    repair = recipe.sampling.adaptive.repair
+    assert repair is not None
+    assert repair.name == "repeat_span_remask"
+    assert repair.minimum_run_frames == 3
+    assert repair.sampling_steps == 4
+    assert repair.schedule == "linear"
+    assert repair.parameters == {}
+
+
+@pytest.mark.parametrize(
+    ("repair_update", "retry_update"),
+    (
+        ({"minimum_run_frames": 1}, {}),
+        ({"sampling_steps": 0}, {}),
+        ({}, {"maximum_retries": 2}),
+    ),
+)
+def test_repeat_span_repair_rejects_unbounded_configuration(
+    repair_update: dict[str, object],
+    retry_update: dict[str, object],
+) -> None:
+    payload = _base_recipe()
+    sampling = payload["sampling"]
+    assert isinstance(sampling, dict)
+    repair = {
+        "name": "repeat_span_remask",
+        "minimum_run_frames": 3,
+        "sampling_steps": 4,
+        "schedule": "linear",
+        **repair_update,
+    }
+    retry = {
+        "name": "risk_threshold",
+        "risk_threshold": 0.25,
+        "maximum_retries": 1,
+        **retry_update,
+    }
+    sampling["adaptive"] = {
+        "risk": {"name": "adjacent_repeat"},
+        "retry": retry,
+        "selection": {"name": "lowest_risk"},
+        "repair": repair,
+    }
+
+    with pytest.raises(ValidationError):
+        ExperimentRecipe.model_validate(payload)
+
+
 def test_adaptive_sampling_rejects_invalid_threshold_and_retry_budget() -> None:
     payload = _base_recipe()
     sampling = payload["sampling"]

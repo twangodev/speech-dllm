@@ -125,6 +125,35 @@ class RegisteredBackendRecipeValidator:
                     "positive minimum_risk_improvement field",
                 ),
             )
+            repair = adaptive.repair
+            if repair is not None:
+                checks += (
+                    (
+                        repair.name == "repeat_span_remask",
+                        "sampling.adaptive.repair.name",
+                        "CosyVoice3 adaptive repair supports only 'repeat_span_remask'",
+                    ),
+                    (
+                        repair.minimum_run_frames > 1,
+                        "sampling.adaptive.repair.minimum_run_frames",
+                        "CosyVoice3 adaptive repair requires minimum_run_frames greater than 1",
+                    ),
+                    (
+                        repair.sampling_steps > 0,
+                        "sampling.adaptive.repair.sampling_steps",
+                        "CosyVoice3 adaptive repair requires positive sampling_steps",
+                    ),
+                    (
+                        repair.schedule == "linear",
+                        "sampling.adaptive.repair.schedule",
+                        "CosyVoice3 adaptive repair supports only the 'linear' schedule",
+                    ),
+                    (
+                        not repair.parameters,
+                        "sampling.adaptive.repair.parameters",
+                        "CosyVoice3 repeat-span repair does not accept generic parameters",
+                    ),
+                )
         return tuple(self._issue(path, message) for valid, path, message in checks if not valid)
 
     def _validate_qwen3_tts_plan(

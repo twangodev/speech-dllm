@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypeVar
 
 from speech_dllm.experiments import SamplingRecipe
-from speech_dllm.experiments.experiment_recipe import AdaptiveSamplingRecipe
+from speech_dllm.experiments.experiment_recipe import (
+    AdaptiveRepairRecipe,
+    AdaptiveSamplingRecipe,
+)
 from speech_dllm.sampling.adaptive import (
     AdaptiveSamplingPolicy,
     AdjacentRepeatRiskScorer,
@@ -28,6 +31,8 @@ from speech_dllm.sampling.token_confidence import (
     SampledTokenProbabilityConfidence,
 )
 from speech_dllm.sampling.token_proposal import CategoricalTokenProposal, NucleusTokenProposal
+
+ConditioningT = TypeVar("ConditioningT")
 
 
 def adaptive_policy_from_recipe(
@@ -79,6 +84,30 @@ def adaptive_policy_from_recipe(
         ),
         selector=selector,
         seed_stride=recipe.retry.seed_stride,
+    )
+
+
+def repair_sampler_from_recipe(
+    base_sampler: IterativeMaskedSampler[ConditioningT],
+    recipe: AdaptiveRepairRecipe | None,
+) -> IterativeMaskedSampler[ConditioningT] | None:
+    """Derive a bounded linear repair sampler without replacing base sampling policies."""
+
+    if recipe is None:
+        return None
+    if recipe.name != "repeat_span_remask":
+        raise ValueError(f"unsupported adaptive repair strategy {recipe.name!r}")
+    if recipe.schedule != "linear":
+        raise ValueError(f"unsupported adaptive repair schedule {recipe.schedule!r}")
+    _reject_parameters("adaptive repair strategy", recipe.name, recipe.parameters)
+
+    return IterativeMaskedSampler(
+        maximum_steps=recipe.sampling_steps,
+        proposal=base_sampler.proposal,
+        confidence=base_sampler.confidence,
+        reveal_schedule=LinearRevealSchedule(),
+        transition=base_sampler.transition,
+        termination=base_sampler.termination,
     )
 
 

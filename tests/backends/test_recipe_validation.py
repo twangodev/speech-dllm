@@ -4,6 +4,7 @@ import pytest
 
 from speech_dllm.backends import RegisteredBackendRecipeValidator
 from speech_dllm.experiments import RecipeCapabilityError, load_recipe
+from speech_dllm.experiments.experiment_recipe import AdaptiveRepairRecipe
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
@@ -102,6 +103,69 @@ def test_cosyvoice_margin_gated_adaptive_retry_recipe_is_runnable() -> None:
     assert adaptive is not None
     assert adaptive.selection.name == "minimum_risk_improvement"
     assert adaptive.selection.minimum_risk_improvement == 0.005
+
+
+def repeat_span_repair_recipe() -> AdaptiveRepairRecipe:
+    return AdaptiveRepairRecipe.model_validate(
+        {
+            "name": "repeat_span_remask",
+            "minimum_run_frames": 3,
+            "sampling_steps": 4,
+            "schedule": "linear",
+        }
+    )
+
+
+def test_cosyvoice_accepts_bounded_repeat_span_repair() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"
+    )
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    recipe = resolved.recipe.model_copy(
+        update={
+            "sampling": resolved.recipe.sampling.model_copy(
+                update={
+                    "adaptive": adaptive.model_copy(update={"repair": repeat_span_repair_recipe()})
+                }
+            )
+        }
+    )
+
+    assert RegisteredBackendRecipeValidator().validate_recipe(recipe) == ()
+
+
+@pytest.mark.parametrize(
+    ("repair_update", "expected_path"),
+    (
+        ({"name": "learned_repair"}, "sampling.adaptive.repair.name"),
+        ({"minimum_run_frames": 1}, "sampling.adaptive.repair.minimum_run_frames"),
+        ({"sampling_steps": 0}, "sampling.adaptive.repair.sampling_steps"),
+        ({"schedule": "cosine"}, "sampling.adaptive.repair.schedule"),
+        ({"parameters": {"future": True}}, "sampling.adaptive.repair.parameters"),
+    ),
+)
+def test_cosyvoice_rejects_unsupported_repeat_span_repair_configuration(
+    repair_update: dict[str, object],
+    expected_path: str,
+) -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"
+    )
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    repair = repeat_span_repair_recipe().model_copy(update=repair_update)
+    recipe = resolved.recipe.model_copy(
+        update={
+            "sampling": resolved.recipe.sampling.model_copy(
+                update={"adaptive": adaptive.model_copy(update={"repair": repair})}
+            )
+        }
+    )
+
+    issues = RegisteredBackendRecipeValidator().validate_recipe(recipe)
+
+    assert tuple(issue.path for issue in issues) == (expected_path,)
 
 
 @pytest.mark.parametrize(

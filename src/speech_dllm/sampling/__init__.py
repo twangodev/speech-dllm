@@ -19,7 +19,11 @@ from speech_dllm.sampling.denoising_transition import (
     SamplingProgressBasis,
     TransitionResult,
 )
-from speech_dllm.sampling.factory import adaptive_policy_from_recipe, sampler_from_recipe
+from speech_dllm.sampling.factory import (
+    adaptive_policy_from_recipe,
+    repair_sampler_from_recipe,
+    sampler_from_recipe,
+)
 from speech_dllm.sampling.iterative_masked_sampler import IterativeMaskedSampler
 from speech_dllm.sampling.repeat_span_repair import (
     IdenticalFrameSpan,
@@ -86,5 +90,6 @@ __all__ = [
     "TransitionResult",
     "adaptive_policy_from_recipe",
     "extract_sampling_risk_features",
+    "repair_sampler_from_recipe",
     "sampler_from_recipe",
 ]

@@ -160,10 +160,25 @@ class CandidateSelectionRecipe(StrictRecipeModel):
         return self
 
 
+class AdaptiveRepairRecipe(StrictRecipeModel):
+    name: NonEmptyString
+    minimum_run_frames: int = Field(gt=1)
+    sampling_steps: int = Field(gt=0)
+    schedule: NonEmptyString
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+
 class AdaptiveSamplingRecipe(StrictRecipeModel):
     risk: CandidateRiskRecipe
     retry: RetryPolicyRecipe
     selection: CandidateSelectionRecipe
+    repair: AdaptiveRepairRecipe | None = None
+
+    @model_validator(mode="after")
+    def targeted_repair_allows_one_bounded_phase(self) -> AdaptiveSamplingRecipe:
+        if self.repair is not None and self.retry.maximum_retries != 1:
+            raise ValueError("adaptive repair requires maximum_retries to equal 1")
+        return self
 
 
 class SamplingRecipe(StrictRecipeModel):

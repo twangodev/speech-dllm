@@ -1,6 +1,8 @@
 """Typed experiment recipes, validation hooks, and reproducibility records."""
 
 from speech_dllm.experiments.experiment_recipe import (
+    AdaptiveRepairRecipe,
+    AdaptiveSamplingRecipe,
     BackendRecipe,
     DataRecipe,
     DiffusionRecipe,
@@ -37,6 +39,8 @@ from speech_dllm.experiments.recipe_loading import (
 )
 
 __all__ = [
+    "AdaptiveRepairRecipe",
+    "AdaptiveSamplingRecipe",
     "ArtifactIdentity",
     "BackendRecipe",
     "CapabilityValidator",
