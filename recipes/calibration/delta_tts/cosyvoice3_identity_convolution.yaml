@@ -1,4 +1,4 @@
-extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+extends: ../../papers/delta_tts/oracle_length.yaml
 
 experiment:
   name: delta-cosyvoice3-identity-convolution-calibration
@@ -27,6 +27,5 @@ extensions:
     paper: DELTA-TTS
     classification: experimental
     declared_deviations:
-      - Character weights are explicit framework parameters because the paper does not fully specify them.
       - The local convolution output projection starts at zero so the residual branch is initially an identity function.
       - Total updates and checkpoint cadence are shortened for checkpoint-curve calibration.
