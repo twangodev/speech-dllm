@@ -1,5 +1,12 @@
 """Evaluation artifacts, metrics, and optional model-backed evaluators."""
 
+from speech_dllm.evaluation.adaptive_retry import (
+    AdaptiveRetryAnalysisReport,
+    AdaptiveRetryFoldResult,
+    AdaptiveRetryPolicyResult,
+    AdaptiveRetrySelection,
+    analyze_adaptive_retry,
+)
 from speech_dllm.evaluation.artifact_export import (
     BenchmarkAudioExport,
     BlindedListeningTestExport,
@@ -97,6 +104,10 @@ __all__ = [
     "SEED_TTS_EVAL_REPOSITORY",
     "SEED_TTS_EVAL_REVISION",
     "WAVLM_LARGE_SV_CHECKPOINT_SHA256",
+    "AdaptiveRetryAnalysisReport",
+    "AdaptiveRetryFoldResult",
+    "AdaptiveRetryPolicyResult",
+    "AdaptiveRetrySelection",
     "ArtifactEvaluator",
     "ArtifactStatus",
     "BenchmarkAudioExport",
@@ -145,6 +156,7 @@ __all__ = [
     "WandbSpeechEvaluationObserver",
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
+    "analyze_adaptive_retry",
     "analyze_sampling_traces",
     "assess_reference_pacing",
     "compare_speech_evaluation_runs",

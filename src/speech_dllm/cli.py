@@ -53,6 +53,7 @@ from speech_dllm.evaluation import (
     SpeechEvaluationManifest,
     WandbSpeechEvaluationObserver,
     WhisperLargeV3Transcriber,
+    analyze_adaptive_retry,
     analyze_sampling_traces,
     assess_reference_pacing,
     compare_speech_evaluation_runs,
@@ -1092,6 +1093,80 @@ def analyze_sampling_traces_command(
         output_path=output,
     )
     console.print_json(json.dumps(report.summary.model_dump(mode="json")))
+
+
+@app.command("analyze-adaptive-retry")
+def analyze_adaptive_retry_command(
+    evaluation_directory: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, readable=True),
+    ],
+    initial_seed: Annotated[
+        int,
+        typer.Option("--initial-seed", min=0, help="Seed generated before risk is known."),
+    ],
+    retry_seed: Annotated[
+        int,
+        typer.Option("--retry-seed", min=0, help="Candidate seed charged only after retry."),
+    ],
+    retry_fractions: Annotated[
+        list[float] | None,
+        typer.Option(
+            "--retry-fraction",
+            min=0,
+            max=1,
+            help="Target retry budget; repeat to produce a Pareto curve.",
+        ),
+    ] = None,
+    sampling_trace_report: Annotated[
+        Path | None,
+        typer.Option(
+            "--trace-report",
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="Sampling analysis; defaults inside the evaluation directory.",
+        ),
+    ] = None,
+    fold_count: Annotated[
+        int,
+        typer.Option(min=2, help="Stable cross-validation fold count."),
+    ] = 5,
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Report path; defaults inside the evaluation directory."),
+    ] = None,
+) -> None:
+    """Calibrate retry thresholds and evaluate held-out quality/cost tradeoffs."""
+
+    trace_report = (
+        evaluation_directory / "sampling-trace-analysis.json"
+        if sampling_trace_report is None
+        else sampling_trace_report
+    )
+    fractions = tuple(retry_fractions or (0.0, 0.05, 0.10, 0.20, 0.30, 0.50, 1.0))
+    report = analyze_adaptive_retry(
+        evaluation_directory,
+        trace_report,
+        initial_seed=initial_seed,
+        retry_seed=retry_seed,
+        retry_fractions=fractions,
+        fold_count=fold_count,
+        output_path=output,
+    )
+    console.print_json(
+        json.dumps(
+            {
+                "evaluation_directory": str(report.evaluation_directory),
+                "case_count": report.case_count,
+                "fold_count": report.fold_count,
+                "policies": [
+                    policy.model_dump(mode="json", exclude={"folds", "selections"})
+                    for policy in report.policies
+                ],
+            }
+        )
+    )
 
 
 @app.command("gate-reference-pacing")

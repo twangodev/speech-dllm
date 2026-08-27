@@ -127,6 +127,58 @@ def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Pa
     assert '"checkpoint_step": 100000' in result.output
 
 
+def test_analyze_adaptive_retry_command_uses_repeatable_budgets(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    evaluation_directory = tmp_path / "evaluation"
+    evaluation_directory.mkdir()
+    observed: dict[str, object] = {}
+
+    class FakePolicy:
+        def model_dump(self, **_: object) -> dict[str, object]:
+            return {"requested_retry_fraction": 0.1, "corpus_word_error_rate": 0.02}
+
+    def analyze(evaluation: Path, trace_report: Path, **kwargs: object) -> SimpleNamespace:
+        observed["evaluation"] = evaluation
+        observed["trace_report"] = trace_report
+        observed.update(kwargs)
+        return SimpleNamespace(
+            evaluation_directory=evaluation_directory.resolve(),
+            case_count=100,
+            fold_count=3,
+            policies=(FakePolicy(),),
+        )
+
+    monkeypatch.setattr("speech_dllm.cli.analyze_adaptive_retry", analyze)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "analyze-adaptive-retry",
+            str(evaluation_directory),
+            "--initial-seed",
+            "1986",
+            "--retry-seed",
+            "0",
+            "--retry-fraction",
+            "0.05",
+            "--retry-fraction",
+            "0.10",
+            "--fold-count",
+            "3",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed["evaluation"] == evaluation_directory
+    assert observed["trace_report"] == evaluation_directory / "sampling-trace-analysis.json"
+    assert observed["retry_fractions"] == (0.05, 0.10)
+    assert observed["initial_seed"] == 1986
+    assert observed["retry_seed"] == 0
+    assert '"case_count": 100' in result.output
+
+
 def test_build_keyed_benchmark_manifest_command(tmp_path: Path) -> None:
     data_directory = tmp_path / "data" / "zero_shot" / "en"
     waveform_directory = data_directory / "waveform"

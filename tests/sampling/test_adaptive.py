@@ -60,13 +60,13 @@ def test_boolean_values_are_not_accepted_as_normalized_numeric_inputs() -> None:
         RiskThresholdRetryPolicy(risk_threshold=True)  # type: ignore[arg-type]
 
 
-def test_retry_policy_uses_strict_threshold_and_finite_retry_budget() -> None:
+def test_retry_policy_retries_at_threshold_until_budget_is_spent() -> None:
     policy: RetryPolicy[str] = RiskThresholdRetryPolicy(
         risk_threshold=0.4,
         maximum_retries=2,
     )
 
-    assert not policy.should_retry(scored_candidate("acceptable", 0.4), retries_completed=0)
+    assert policy.should_retry(scored_candidate("threshold", 0.4), retries_completed=0)
     assert policy.should_retry(scored_candidate("risky", 0.41), retries_completed=0)
     assert policy.should_retry(scored_candidate("risky", 0.41), retries_completed=1)
     assert not policy.should_retry(scored_candidate("risky", 0.41), retries_completed=2)

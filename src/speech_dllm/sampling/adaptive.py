@@ -94,7 +94,7 @@ class RiskThresholdRetryPolicy:
     ) -> bool:
         _require_non_negative_integer(retries_completed, "retries_completed")
         return (
-            candidate.risk_score > self.risk_threshold
+            candidate.risk_score >= self.risk_threshold
             and retries_completed < self.maximum_retries
         )
 
