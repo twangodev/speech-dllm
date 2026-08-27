@@ -85,6 +85,21 @@ class SpeechEvaluationRecord(BaseModel):
     insertions: int = Field(ge=0)
     reference_word_count: int = Field(gt=0)
     word_error_rate: float = Field(ge=0, allow_inf_nan=False)
+    audio_duration_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+    )
+    target_words_per_second: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+    )
+    target_characters_per_second: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+    )
     token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     speaker_similarity: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
@@ -113,6 +128,17 @@ class SpeechEvaluationSummary(BaseModel):
     reference_word_count: int = Field(gt=0)
     word_error_count: int = Field(ge=0)
     word_error_rate: float = Field(ge=0, allow_inf_nan=False)
+    mean_audio_duration_seconds: float = Field(gt=0, allow_inf_nan=False)
+    p50_audio_duration_seconds: float = Field(gt=0, allow_inf_nan=False)
+    p95_audio_duration_seconds: float = Field(gt=0, allow_inf_nan=False)
+    mean_target_words_per_second: float = Field(gt=0, allow_inf_nan=False)
+    p05_target_words_per_second: float = Field(gt=0, allow_inf_nan=False)
+    p50_target_words_per_second: float = Field(gt=0, allow_inf_nan=False)
+    p95_target_words_per_second: float = Field(gt=0, allow_inf_nan=False)
+    mean_target_characters_per_second: float = Field(gt=0, allow_inf_nan=False)
+    p05_target_characters_per_second: float = Field(gt=0, allow_inf_nan=False)
+    p50_target_characters_per_second: float = Field(gt=0, allow_inf_nan=False)
+    p95_target_characters_per_second: float = Field(gt=0, allow_inf_nan=False)
     mean_token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     p50_token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     p95_token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
@@ -215,6 +241,7 @@ class SpeechComparisonRunner:
         for pending_sample, hypothesis in zip(pending, hypotheses, strict=True):
             case, seed, sample_id, audio_path, artifact_path, record_path, artifact = pending_sample
             score = seed_tts_english_word_error_rate(case.target_text, hypothesis)
+            audio_duration_seconds = _audio_duration_seconds(artifact)
             record = SpeechEvaluationRecord(
                 sample_id=sample_id,
                 case_id=case.case_id,
@@ -232,12 +259,21 @@ class SpeechComparisonRunner:
                 insertions=score.insertions,
                 reference_word_count=score.reference_word_count,
                 word_error_rate=score.value,
+                audio_duration_seconds=audio_duration_seconds,
+                target_words_per_second=(score.reference_word_count / audio_duration_seconds),
+                target_characters_per_second=(
+                    _non_whitespace_character_count(case.target_text) / audio_duration_seconds
+                ),
                 token_rtf=_optional_metric(artifact, "token_rtf"),
                 end_to_end_rtf=_required_metric(artifact, "end_to_end_rtf"),
             )
             record.write(record_path)
             completed_records.append(record)
 
+        completed_records = _enrich_missing_speaking_rates(
+            completed_records,
+            records_directory=records_directory,
+        )
         completed_records = _score_missing_speaker_similarities(
             completed_records,
             manifest=manifest,
@@ -326,6 +362,24 @@ def _optional_metric(artifact: GenerationArtifact, name: str) -> float | None:
     return _required_metric(artifact, name) if name in artifact.metrics else None
 
 
+def _audio_duration_seconds(artifact: GenerationArtifact) -> float:
+    duration = (
+        artifact.timings.audio_duration_seconds
+        if artifact.timings is not None
+        else _required_metric(artifact, "audio_duration_seconds")
+    )
+    if duration <= 0:
+        raise ValueError("generated audio duration must be positive")
+    return duration
+
+
+def _non_whitespace_character_count(text: str) -> int:
+    character_count = sum(not character.isspace() for character in text)
+    if character_count == 0:
+        raise ValueError("speaking-rate text must contain a non-whitespace character")
+    return character_count
+
+
 def _validate_seeds(seeds: Sequence[int]) -> tuple[int, ...]:
     resolved = tuple(dict.fromkeys(seeds))
     if not resolved:
@@ -349,9 +403,7 @@ def _score_missing_speaker_similarities(
     for record in records:
         if record.speaker_similarity is not None:
             if record.speaker_similarity_model_digest != scorer.model_digest:
-                raise ValueError(
-                    "existing speaker similarity was produced by a different model"
-                )
+                raise ValueError("existing speaker similarity was produced by a different model")
             scored_records.append(record)
             continue
         if record.speaker_similarity_model_digest is not None:
@@ -369,6 +421,39 @@ def _score_missing_speaker_similarities(
         scored.write(records_directory / f"{record.sample_id}.json")
         scored_records.append(scored)
     return scored_records
+
+
+def _enrich_missing_speaking_rates(
+    records: Sequence[SpeechEvaluationRecord],
+    *,
+    records_directory: Path,
+) -> list[SpeechEvaluationRecord]:
+    enriched_records: list[SpeechEvaluationRecord] = []
+    for record in records:
+        existing_values = (
+            record.audio_duration_seconds,
+            record.target_words_per_second,
+            record.target_characters_per_second,
+        )
+        if all(value is not None for value in existing_values):
+            enriched_records.append(record)
+            continue
+        if any(value is not None for value in existing_values):
+            raise ValueError("speaking-rate metrics must be recorded together")
+        artifact = GenerationArtifact.read(record.artifact_path)
+        audio_duration_seconds = _audio_duration_seconds(artifact)
+        enriched = record.model_copy(
+            update={
+                "audio_duration_seconds": audio_duration_seconds,
+                "target_words_per_second": (record.reference_word_count / audio_duration_seconds),
+                "target_characters_per_second": (
+                    _non_whitespace_character_count(record.target_text) / audio_duration_seconds
+                ),
+            }
+        )
+        enriched.write(records_directory / f"{record.sample_id}.json")
+        enriched_records.append(enriched)
+    return enriched_records
 
 
 def _summarize(
@@ -391,10 +476,17 @@ def _summarize(
     if token_rtfs and len(token_rtfs) != len(records):
         raise ValueError("token RTF must be present for every record or omitted for every record")
     end_to_end_rtfs = tuple(record.end_to_end_rtf for record in records)
+    audio_durations = tuple(
+        _required_record_metric(record, "audio_duration_seconds") for record in records
+    )
+    target_word_rates = tuple(
+        _required_record_metric(record, "target_words_per_second") for record in records
+    )
+    target_character_rates = tuple(
+        _required_record_metric(record, "target_characters_per_second") for record in records
+    )
     speaker_similarities = tuple(
-        record.speaker_similarity
-        for record in records
-        if record.speaker_similarity is not None
+        record.speaker_similarity for record in records if record.speaker_similarity is not None
     )
     if speaker_similarities and len(speaker_similarities) != len(records):
         raise ValueError(
@@ -421,6 +513,26 @@ def _summarize(
         reference_word_count=reference_word_count,
         word_error_count=word_error_count,
         word_error_rate=word_error_count / reference_word_count,
+        mean_audio_duration_seconds=statistics.fmean(audio_durations),
+        p50_audio_duration_seconds=_nearest_rank_percentile(audio_durations, 0.50),
+        p95_audio_duration_seconds=_nearest_rank_percentile(audio_durations, 0.95),
+        mean_target_words_per_second=statistics.fmean(target_word_rates),
+        p05_target_words_per_second=_nearest_rank_percentile(target_word_rates, 0.05),
+        p50_target_words_per_second=_nearest_rank_percentile(target_word_rates, 0.50),
+        p95_target_words_per_second=_nearest_rank_percentile(target_word_rates, 0.95),
+        mean_target_characters_per_second=statistics.fmean(target_character_rates),
+        p05_target_characters_per_second=_nearest_rank_percentile(
+            target_character_rates,
+            0.05,
+        ),
+        p50_target_characters_per_second=_nearest_rank_percentile(
+            target_character_rates,
+            0.50,
+        ),
+        p95_target_characters_per_second=_nearest_rank_percentile(
+            target_character_rates,
+            0.95,
+        ),
         mean_token_rtf=statistics.fmean(token_rtfs) if token_rtfs else None,
         p50_token_rtf=_nearest_rank_percentile(token_rtfs, 0.50) if token_rtfs else None,
         p95_token_rtf=_nearest_rank_percentile(token_rtfs, 0.95) if token_rtfs else None,
@@ -432,16 +544,19 @@ def _summarize(
             statistics.fmean(speaker_similarities) if speaker_similarities else None
         ),
         p50_speaker_similarity=(
-            _nearest_rank_percentile(speaker_similarities, 0.50)
-            if speaker_similarities
-            else None
+            _nearest_rank_percentile(speaker_similarities, 0.50) if speaker_similarities else None
         ),
         p95_speaker_similarity=(
-            _nearest_rank_percentile(speaker_similarities, 0.95)
-            if speaker_similarities
-            else None
+            _nearest_rank_percentile(speaker_similarities, 0.95) if speaker_similarities else None
         ),
     )
+
+
+def _required_record_metric(record: SpeechEvaluationRecord, name: str) -> float:
+    value = getattr(record, name)
+    if value is None:
+        raise ValueError(f"evaluation record is missing required metric {name!r}")
+    return value
 
 
 def _nearest_rank_percentile(values: Sequence[float], quantile: float) -> float:

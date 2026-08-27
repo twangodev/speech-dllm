@@ -87,6 +87,9 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
             insertions=0,
             reference_word_count=2,
             word_error_rate=0,
+            audio_duration_seconds=1.5,
+            target_words_per_second=4 / 3,
+            target_characters_per_second=10,
             token_rtf=0.15,
             end_to_end_rtf=0.27,
             speaker_similarity=0.75,
@@ -105,6 +108,17 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
             reference_word_count=2,
             word_error_count=0,
             word_error_rate=0,
+            mean_audio_duration_seconds=1.5,
+            p50_audio_duration_seconds=1.5,
+            p95_audio_duration_seconds=1.5,
+            mean_target_words_per_second=4 / 3,
+            p05_target_words_per_second=4 / 3,
+            p50_target_words_per_second=4 / 3,
+            p95_target_words_per_second=4 / 3,
+            mean_target_characters_per_second=10,
+            p05_target_characters_per_second=10,
+            p50_target_characters_per_second=10,
+            p95_target_characters_per_second=10,
             mean_token_rtf=0.15,
             p50_token_rtf=0.15,
             p95_token_rtf=0.15,
@@ -126,5 +140,6 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
     assert fake_wandb.table is not None
     assert len(fake_wandb.table.rows) == 1
     assert fake_wandb.run.logged[0]["evaluation/wer"] == 0
+    assert fake_wandb.run.logged[0]["evaluation/p05_target_words_per_second"] == 4 / 3
     assert fake_wandb.run.logged[0]["evaluation/mean_speaker_similarity"] == 0.75
     assert fake_wandb.run.finished_with == 0

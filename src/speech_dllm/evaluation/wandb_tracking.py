@@ -99,6 +99,9 @@ class WandbSpeechEvaluationObserver:
                     "target_text",
                     "hypothesis",
                     "wer",
+                    "audio_duration_seconds",
+                    "target_words_per_second",
+                    "target_characters_per_second",
                     "token_rtf",
                     "end_to_end_rtf",
                     "speaker_similarity",
@@ -120,6 +123,9 @@ class WandbSpeechEvaluationObserver:
             record.target_text,
             record.hypothesis,
             record.word_error_rate,
+            record.audio_duration_seconds,
+            record.target_words_per_second,
+            record.target_characters_per_second,
             record.token_rtf,
             record.end_to_end_rtf,
             record.speaker_similarity,
@@ -136,6 +142,25 @@ class WandbSpeechEvaluationObserver:
             "evaluation/wer": summary.word_error_rate,
             "evaluation/word_errors": summary.word_error_count,
             "evaluation/reference_words": summary.reference_word_count,
+            "evaluation/mean_audio_duration_seconds": summary.mean_audio_duration_seconds,
+            "evaluation/p50_audio_duration_seconds": summary.p50_audio_duration_seconds,
+            "evaluation/p95_audio_duration_seconds": summary.p95_audio_duration_seconds,
+            "evaluation/mean_target_words_per_second": (summary.mean_target_words_per_second),
+            "evaluation/p05_target_words_per_second": (summary.p05_target_words_per_second),
+            "evaluation/p50_target_words_per_second": (summary.p50_target_words_per_second),
+            "evaluation/p95_target_words_per_second": (summary.p95_target_words_per_second),
+            "evaluation/mean_target_characters_per_second": (
+                summary.mean_target_characters_per_second
+            ),
+            "evaluation/p05_target_characters_per_second": (
+                summary.p05_target_characters_per_second
+            ),
+            "evaluation/p50_target_characters_per_second": (
+                summary.p50_target_characters_per_second
+            ),
+            "evaluation/p95_target_characters_per_second": (
+                summary.p95_target_characters_per_second
+            ),
             "evaluation/mean_end_to_end_rtf": summary.mean_end_to_end_rtf,
             "evaluation/p50_end_to_end_rtf": summary.p50_end_to_end_rtf,
             "evaluation/p95_end_to_end_rtf": summary.p95_end_to_end_rtf,

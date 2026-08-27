@@ -44,6 +44,7 @@ class FixtureGenerator:
             audio_path=output_audio_path,
             metrics={
                 **({"token_rtf": seed / 100} if self.report_token_rtf else {}),
+                "audio_duration_seconds": seed / 10,
                 "end_to_end_rtf": seed / 50,
             },
         )
@@ -126,6 +127,10 @@ def test_comparison_runner_generates_scores_summarizes_and_resumes(tmp_path: Pat
     assert summary.reference_word_count == 14
     assert summary.word_error_count == 2
     assert summary.word_error_rate == 2 / 14
+    assert summary.mean_audio_duration_seconds == 0.9
+    assert summary.mean_target_words_per_second == 90 / 11
+    assert summary.p05_target_words_per_second == 70 / 11
+    assert summary.p95_target_words_per_second == 10
     assert summary.mean_token_rtf == 0.09
     assert summary.p95_token_rtf == 0.11
     assert (output_directory / "summary.json").is_file()
@@ -143,6 +148,37 @@ def test_comparison_runner_generates_scores_summarizes_and_resumes(tmp_path: Pat
     assert resumed == summary
     assert resumed_generator.generated == []
     assert resumed_transcriber.transcribed == ()
+
+
+def test_comparison_runner_enriches_existing_records_with_speaking_rate(
+    tmp_path: Path,
+) -> None:
+    manifest = _manifest(tmp_path)
+    output_directory = tmp_path / "evaluation"
+    SpeechComparisonRunner(
+        FixtureGenerator(),
+        FixtureTranscriber(("The morning light filled the quiet room.",)),
+        output_directory,
+        transcription_batch_size=4,
+    ).run(manifest, seeds=(7,))
+    record_path = next((output_directory / "records").glob("*.json"))
+    payload = json.loads(record_path.read_text(encoding="utf-8"))
+    del payload["audio_duration_seconds"]
+    del payload["target_words_per_second"]
+    del payload["target_characters_per_second"]
+    record_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    summary = SpeechComparisonRunner(
+        FixtureGenerator(),
+        FixtureTranscriber(()),
+        output_directory,
+        transcription_batch_size=4,
+    ).run(manifest, seeds=(7,))
+
+    assert summary.mean_audio_duration_seconds == 0.7
+    assert summary.mean_target_words_per_second == 10
+    enriched = json.loads(record_path.read_text(encoding="utf-8"))
+    assert enriched["target_words_per_second"] == 10
 
 
 def test_comparison_runner_allows_backends_without_token_stage_timings(tmp_path: Path) -> None:
