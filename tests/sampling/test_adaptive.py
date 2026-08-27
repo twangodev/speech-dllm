@@ -1,8 +1,18 @@
 from dataclasses import FrozenInstanceError
+from fractions import Fraction
 
 import pytest
+import torch
 
+from speech_dllm.domain import (
+    CleanSpeechTokenLattice,
+    CodebookRole,
+    CodebookSpec,
+    GeneratedSpeechTokenLattice,
+    SpeechTokenLayout,
+)
 from speech_dllm.sampling import (
+    AdaptiveSamplingPolicy,
     AdjacentRepeatRiskScorer,
     CandidateRiskScorer,
     CandidateSelector,
@@ -11,6 +21,7 @@ from speech_dllm.sampling import (
     RiskScoredCandidate,
     RiskThresholdRetryPolicy,
     SamplingRiskFeatures,
+    extract_sampling_risk_features,
 )
 
 
@@ -76,9 +87,9 @@ def test_retry_policy_retries_at_threshold_until_budget_is_spent() -> None:
 def test_retry_counts_must_be_non_negative_integers(value: object) -> None:
     expected_error = TypeError if isinstance(value, (float, bool)) else ValueError
     with pytest.raises(expected_error):
-        RiskThresholdRetryPolicy(  # type: ignore[arg-type]
+        RiskThresholdRetryPolicy(
             risk_threshold=0.5,
-            maximum_retries=value,
+            maximum_retries=value,  # type: ignore[arg-type]
         )
     with pytest.raises(expected_error):
         RiskThresholdRetryPolicy(risk_threshold=0.5).should_retry(
@@ -102,3 +113,49 @@ def test_lowest_risk_selector_preserves_first_candidate_on_ties() -> None:
 def test_lowest_risk_selector_rejects_an_empty_candidate_set() -> None:
     with pytest.raises(ValueError, match="at least one"):
         LowestRiskCandidateSelector[object]().select(())
+
+
+def test_online_features_compare_complete_frames_and_ignore_padding() -> None:
+    layout = SpeechTokenLayout(
+        codebooks=(
+            CodebookSpec("semantic", CodebookRole.SEMANTIC, 8, mask_token_id=8),
+            CodebookSpec("residual", CodebookRole.RESIDUAL, 8, mask_token_id=8),
+        ),
+        frame_rate_hz=Fraction(25, 1),
+    )
+    lattice = CleanSpeechTokenLattice(
+        tokens=torch.tensor(
+            [
+                [[1, 1], [1, 1], [1, 2], [1, 2], [7, 7]],
+                [[2, 2], [2, 2], [2, 2], [2, 2], [2, 2]],
+                [[3, 4], [3, 5], [7, 7], [7, 7], [7, 7]],
+            ]
+        ),
+        valid_positions=torch.tensor(
+            [
+                [True, True, True, True, False],
+                [True, False, False, False, False],
+                [True, True, False, False, False],
+            ]
+        ),
+        layout=layout,
+    )
+
+    features = extract_sampling_risk_features(lattice)
+    wrapped_features = extract_sampling_risk_features(GeneratedSpeechTokenLattice(lattice))
+
+    assert [item.adjacent_repeat_fraction for item in features] == pytest.approx(
+        [2 / 3, 0.0, 0.0]
+    )
+    assert wrapped_features == features
+
+
+def test_adaptive_policy_requires_a_positive_integer_seed_stride() -> None:
+    scorer = AdjacentRepeatRiskScorer()
+    retry_policy = RiskThresholdRetryPolicy(risk_threshold=0.5)
+    selector = LowestRiskCandidateSelector[str]()
+
+    with pytest.raises(ValueError, match="positive"):
+        AdaptiveSamplingPolicy(scorer, retry_policy, selector, seed_stride=0)
+    with pytest.raises(TypeError, match="integer"):
+        AdaptiveSamplingPolicy(scorer, retry_policy, selector, seed_stride=True)  # type: ignore[arg-type]

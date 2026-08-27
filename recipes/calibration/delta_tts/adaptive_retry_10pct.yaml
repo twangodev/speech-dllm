@@ -1,0 +1,24 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-adaptive-retry-10pct
+  seed: 42
+  description: Prospective CosyVoice3 adaptive retry policy at the calibrated 10 percent budget
+  tags: [calibration, delta-tts, adaptive-retry, prospective]
+
+sampling:
+  adaptive:
+    risk:
+      name: adjacent_repeat
+    retry:
+      name: risk_threshold
+      risk_threshold: 0.2199999988079071
+      maximum_retries: 1
+      seed_stride: 1000003
+    selection:
+      name: lowest_risk
+
+extensions:
+  adaptive_retry:
+    status: prospective
+    calibration_budget_fraction: 0.10

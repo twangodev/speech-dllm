@@ -1,6 +1,7 @@
 """Composable policies for iterative masked speech-token generation."""
 
 from speech_dllm.sampling.adaptive import (
+    AdaptiveSamplingPolicy,
     AdjacentRepeatRiskScorer,
     CandidateRiskScorer,
     CandidateSelector,
@@ -9,13 +10,14 @@ from speech_dllm.sampling.adaptive import (
     RiskScoredCandidate,
     RiskThresholdRetryPolicy,
     SamplingRiskFeatures,
+    extract_sampling_risk_features,
 )
 from speech_dllm.sampling.denoising_transition import (
     DenoisingTransition,
     HighestConfidenceTokenTransition,
     TransitionResult,
 )
-from speech_dllm.sampling.factory import sampler_from_recipe
+from speech_dllm.sampling.factory import adaptive_policy_from_recipe, sampler_from_recipe
 from speech_dllm.sampling.iterative_masked_sampler import IterativeMaskedSampler
 from speech_dllm.sampling.reveal_schedule import (
     CosineRevealSchedule,
@@ -42,6 +44,7 @@ from speech_dllm.sampling.token_proposal import (
 )
 
 __all__ = [
+    "AdaptiveSamplingPolicy",
     "AdjacentRepeatRiskScorer",
     "AllTokensKnownOrMaximumSteps",
     "CandidateRiskScorer",
@@ -69,5 +72,7 @@ __all__ = [
     "TokenConfidence",
     "TokenProposal",
     "TransitionResult",
+    "adaptive_policy_from_recipe",
+    "extract_sampling_risk_features",
     "sampler_from_recipe",
 ]

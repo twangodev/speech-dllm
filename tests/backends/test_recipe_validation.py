@@ -16,6 +16,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/papers/delta_tts/oracle_length.yaml",
         "recipes/papers/delta_tts/prompt_ratio_length.yaml",
         "recipes/papers/llada_tts/cosyvoice3_controlled.yaml",
+        "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_stratified_timestep.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_unclipped_prompt_ratio.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
@@ -47,3 +48,64 @@ def test_delta_recipe_uses_reported_adapter_and_schedule_defaults() -> None:
     assert resolved.recipe.model.trainable.lora is not None
     assert resolved.recipe.model.trainable.lora.rank == 64
     assert resolved.recipe.sampling.schedule.shift == 0.3
+
+
+def test_cosyvoice_adaptive_retry_recipe_matches_the_calibrated_policy() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    assert adaptive.risk.name == "adjacent_repeat"
+    assert adaptive.risk.parameters == {}
+    assert adaptive.retry.name == "risk_threshold"
+    assert adaptive.retry.risk_threshold == 0.2199999988079071
+    assert adaptive.retry.maximum_retries == 1
+    assert adaptive.retry.seed_stride == 1_000_003
+    assert adaptive.retry.parameters == {}
+    assert adaptive.selection.name == "lowest_risk"
+    assert adaptive.selection.parameters == {}
+
+
+def test_cosyvoice_rejects_unsupported_adaptive_runtime_components() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"
+    )
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    invalid_adaptive = adaptive.model_copy(
+        update={
+            "risk": adaptive.risk.model_copy(
+                update={"name": "learned_risk", "parameters": {"temperature": 1.0}}
+            ),
+            "retry": adaptive.retry.model_copy(
+                update={
+                    "name": "retry_until_safe",
+                    "maximum_retries": 2,
+                    "parameters": {"minimum_improvement": 0.1},
+                }
+            ),
+            "selection": adaptive.selection.model_copy(
+                update={"name": "last_attempt", "parameters": {"prefer_first": True}}
+            ),
+        }
+    )
+    invalid_recipe = resolved.recipe.model_copy(
+        update={
+            "sampling": resolved.recipe.sampling.model_copy(update={"adaptive": invalid_adaptive})
+        }
+    )
+
+    issues = RegisteredBackendRecipeValidator().validate_recipe(invalid_recipe)
+
+    assert {issue.path for issue in issues} == {
+        "sampling.adaptive.risk.name",
+        "sampling.adaptive.risk.parameters",
+        "sampling.adaptive.retry.name",
+        "sampling.adaptive.retry.maximum_retries",
+        "sampling.adaptive.retry.parameters",
+        "sampling.adaptive.selection.name",
+        "sampling.adaptive.selection.parameters",
+    }

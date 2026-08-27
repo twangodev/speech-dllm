@@ -39,7 +39,7 @@ class RegisteredBackendRecipeValidator:
         recipe: ExperimentRecipe,
     ) -> tuple[RecipeValidationIssue, ...]:
         parameters = recipe.backend.parameters
-        checks = (
+        checks: tuple[tuple[bool, str, str], ...] = (
             (
                 parameters.get("vocabulary_size") == COSYVOICE3_VOCABULARY_SIZE,
                 "backend.parameters.vocabulary_size",
@@ -71,6 +71,45 @@ class RegisteredBackendRecipeValidator:
                 "must include an immutable snapshot revision after '@'",
             ),
         )
+        adaptive = recipe.sampling.adaptive
+        if adaptive is not None:
+            checks += (
+                (
+                    adaptive.risk.name == "adjacent_repeat",
+                    "sampling.adaptive.risk.name",
+                    "CosyVoice3 adaptive sampling supports only 'adjacent_repeat' risk",
+                ),
+                (
+                    not adaptive.risk.parameters,
+                    "sampling.adaptive.risk.parameters",
+                    "CosyVoice3 adjacent-repeat risk does not accept parameters",
+                ),
+                (
+                    adaptive.retry.name == "risk_threshold",
+                    "sampling.adaptive.retry.name",
+                    "CosyVoice3 adaptive sampling supports only 'risk_threshold' retry",
+                ),
+                (
+                    adaptive.retry.maximum_retries == 1,
+                    "sampling.adaptive.retry.maximum_retries",
+                    "CosyVoice3 adaptive sampling supports exactly one retry",
+                ),
+                (
+                    not adaptive.retry.parameters,
+                    "sampling.adaptive.retry.parameters",
+                    "CosyVoice3 risk-threshold retry does not accept parameters",
+                ),
+                (
+                    adaptive.selection.name == "lowest_risk",
+                    "sampling.adaptive.selection.name",
+                    "CosyVoice3 adaptive sampling supports only 'lowest_risk' selection",
+                ),
+                (
+                    not adaptive.selection.parameters,
+                    "sampling.adaptive.selection.parameters",
+                    "CosyVoice3 lowest-risk selection does not accept parameters",
+                ),
+            )
         return tuple(self._issue(path, message) for valid, path, message in checks if not valid)
 
     def _validate_qwen3_tts_plan(

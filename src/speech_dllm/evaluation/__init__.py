@@ -15,9 +15,12 @@ from speech_dllm.evaluation.artifact_export import (
     export_blinded_listening_test,
 )
 from speech_dllm.evaluation.artifacts import (
+    AdaptiveRetryArtifact,
+    AdaptiveRetryStopReason,
     ArtifactStatus,
     EvaluationCase,
     GenerationArtifact,
+    GenerationAttemptArtifact,
     GenerationTimings,
 )
 from speech_dllm.evaluation.evaluation_run import SpeechEvaluationRun
@@ -105,9 +108,11 @@ __all__ = [
     "SEED_TTS_EVAL_REVISION",
     "WAVLM_LARGE_SV_CHECKPOINT_SHA256",
     "AdaptiveRetryAnalysisReport",
+    "AdaptiveRetryArtifact",
     "AdaptiveRetryFoldResult",
     "AdaptiveRetryPolicyResult",
     "AdaptiveRetrySelection",
+    "AdaptiveRetryStopReason",
     "ArtifactEvaluator",
     "ArtifactStatus",
     "BenchmarkAudioExport",
@@ -118,6 +123,7 @@ __all__ = [
     "EvaluationCase",
     "EvaluationSuite",
     "GenerationArtifact",
+    "GenerationAttemptArtifact",
     "GenerationTimings",
     "KeyedBenchmarkManifestMaterialization",
     "KeyedSpeechBenchmark",

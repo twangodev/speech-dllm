@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from speech_dllm.experiments import SamplingRecipe
+from speech_dllm.experiments.experiment_recipe import AdaptiveSamplingRecipe
+from speech_dllm.sampling.adaptive import (
+    AdaptiveSamplingPolicy,
+    AdjacentRepeatRiskScorer,
+    LowestRiskCandidateSelector,
+    RiskThresholdRetryPolicy,
+)
 from speech_dllm.sampling.denoising_transition import HighestConfidenceTokenTransition
 from speech_dllm.sampling.iterative_masked_sampler import IterativeMaskedSampler
 from speech_dllm.sampling.reveal_schedule import (
@@ -19,6 +27,41 @@ from speech_dllm.sampling.token_confidence import (
     SampledTokenProbabilityConfidence,
 )
 from speech_dllm.sampling.token_proposal import CategoricalTokenProposal, NucleusTokenProposal
+
+
+def adaptive_policy_from_recipe(
+    recipe: AdaptiveSamplingRecipe | None,
+) -> AdaptiveSamplingPolicy[Any] | None:
+    """Compile supported adaptive policies or reject unimplemented configuration."""
+
+    if recipe is None:
+        return None
+
+    if recipe.risk.name != "adjacent_repeat":
+        raise ValueError(f"unsupported adaptive risk scorer {recipe.risk.name!r}")
+    _reject_parameters("adaptive risk scorer", recipe.risk.name, recipe.risk.parameters)
+
+    if recipe.retry.name != "risk_threshold":
+        raise ValueError(f"unsupported adaptive retry policy {recipe.retry.name!r}")
+    _reject_parameters("adaptive retry policy", recipe.retry.name, recipe.retry.parameters)
+
+    if recipe.selection.name != "lowest_risk":
+        raise ValueError(f"unsupported adaptive candidate selector {recipe.selection.name!r}")
+    _reject_parameters(
+        "adaptive candidate selector",
+        recipe.selection.name,
+        recipe.selection.parameters,
+    )
+
+    return AdaptiveSamplingPolicy(
+        scorer=AdjacentRepeatRiskScorer(),
+        retry_policy=RiskThresholdRetryPolicy(
+            risk_threshold=recipe.retry.risk_threshold,
+            maximum_retries=recipe.retry.maximum_retries,
+        ),
+        selector=LowestRiskCandidateSelector(),
+        seed_stride=recipe.retry.seed_stride,
+    )
 
 
 def sampler_from_recipe(recipe: SamplingRecipe) -> IterativeMaskedSampler[Any]:
@@ -71,3 +114,9 @@ def sampler_from_recipe(recipe: SamplingRecipe) -> IterativeMaskedSampler[Any]:
         reveal_schedule=reveal_schedule,
         transition=HighestConfidenceTokenTransition(),
     )
+
+
+def _reject_parameters(component: str, name: str, parameters: Mapping[str, object]) -> None:
+    if parameters:
+        unsupported = ", ".join(sorted(parameters))
+        raise ValueError(f"{component} {name!r} has unsupported parameters: {unsupported}")

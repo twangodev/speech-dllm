@@ -7,6 +7,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Generic, Protocol, TypeVar
 
+import torch
+
+from speech_dllm.domain import CleanSpeechTokenLattice, GeneratedSpeechTokenLattice
+
 CandidateT = TypeVar("CandidateT")
 
 
@@ -18,6 +22,24 @@ class SamplingRiskFeatures:
 
     def __post_init__(self) -> None:
         _require_unit_interval(self.adjacent_repeat_fraction, "adjacent_repeat_fraction")
+
+
+def extract_sampling_risk_features(
+    candidate: CleanSpeechTokenLattice | GeneratedSpeechTokenLattice,
+) -> tuple[SamplingRiskFeatures, ...]:
+    """Measure adjacent equal complete-codebook frames for every batch item."""
+
+    lattice = candidate.lattice if isinstance(candidate, GeneratedSpeechTokenLattice) else candidate
+
+    adjacent_valid = lattice.valid_positions[:, :-1] & lattice.valid_positions[:, 1:]
+    adjacent_equal = torch.all(lattice.tokens[:, :-1] == lattice.tokens[:, 1:], dim=-1)
+    adjacent_counts = adjacent_valid.sum(dim=1)
+    repeat_counts = (adjacent_valid & adjacent_equal).sum(dim=1)
+    repeat_fractions = repeat_counts / adjacent_counts.clamp_min(1)
+    return tuple(
+        SamplingRiskFeatures(adjacent_repeat_fraction=float(fraction))
+        for fraction in repeat_fractions.detach().cpu().tolist()
+    )
 
 
 class CandidateRiskScorer(Protocol):
@@ -117,6 +139,19 @@ class LowestRiskCandidateSelector(Generic[CandidateT]):
         return lowest_risk
 
 
+@dataclass(frozen=True, slots=True)
+class AdaptiveSamplingPolicy(Generic[CandidateT]):
+    """Executable adaptive-sampling policies plus deterministic retry seed spacing."""
+
+    scorer: CandidateRiskScorer
+    retry_policy: RetryPolicy[CandidateT]
+    selector: CandidateSelector[CandidateT]
+    seed_stride: int
+
+    def __post_init__(self) -> None:
+        _require_positive_integer(self.seed_stride, "seed_stride")
+
+
 def _require_unit_interval(value: object, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a real number")
@@ -131,3 +166,10 @@ def _require_non_negative_integer(value: object, name: str) -> None:
         raise TypeError(f"{name} must be an integer")
     if value < 0:
         raise ValueError(f"{name} must be non-negative")
+
+
+def _require_positive_integer(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer")
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
