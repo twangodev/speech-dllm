@@ -110,6 +110,33 @@ def test_adaptive_sampling_configuration_is_typed_and_optional() -> None:
     assert recipe.sampling.adaptive.retry.seed_stride == 1_000_003
 
 
+def test_minimum_risk_improvement_selection_requires_a_positive_typed_margin() -> None:
+    payload = _base_recipe()
+    sampling = payload["sampling"]
+    assert isinstance(sampling, dict)
+    sampling["adaptive"] = {
+        "risk": {"name": "adjacent_repeat"},
+        "retry": {
+            "name": "risk_threshold",
+            "risk_threshold": 0.25,
+        },
+        "selection": {
+            "name": "minimum_risk_improvement",
+            "minimum_risk_improvement": 0.05,
+        },
+    }
+
+    recipe = ExperimentRecipe.model_validate(payload)
+
+    assert recipe.sampling.adaptive is not None
+    assert recipe.sampling.adaptive.selection.minimum_risk_improvement == 0.05
+
+    selection = sampling["adaptive"]["selection"]
+    selection.pop("minimum_risk_improvement")
+    with pytest.raises(ValidationError, match="requires its improvement margin"):
+        ExperimentRecipe.model_validate(payload)
+
+
 def test_adaptive_sampling_rejects_invalid_threshold_and_retry_budget() -> None:
     payload = _base_recipe()
     sampling = payload["sampling"]

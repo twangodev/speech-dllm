@@ -69,6 +69,63 @@ def test_cosyvoice_adaptive_retry_recipe_matches_the_calibrated_policy() -> None
     assert adaptive.selection.parameters == {}
 
 
+def test_cosyvoice_accepts_minimum_risk_improvement_selection() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"
+    )
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    selection = adaptive.selection.model_copy(
+        update={
+            "name": "minimum_risk_improvement",
+            "minimum_risk_improvement": 0.05,
+        }
+    )
+    recipe = resolved.recipe.model_copy(
+        update={
+            "sampling": resolved.recipe.sampling.model_copy(
+                update={"adaptive": adaptive.model_copy(update={"selection": selection})}
+            )
+        }
+    )
+
+    assert RegisteredBackendRecipeValidator().validate_recipe(recipe) == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "minimum_risk_improvement"),
+    (("lowest_risk", 0.05), ("minimum_risk_improvement", None)),
+)
+def test_cosyvoice_rejects_selection_margin_that_does_not_match_policy(
+    name: str,
+    minimum_risk_improvement: float | None,
+) -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"
+    )
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    selection = adaptive.selection.model_copy(
+        update={
+            "name": name,
+            "minimum_risk_improvement": minimum_risk_improvement,
+        }
+    )
+    recipe = resolved.recipe.model_copy(
+        update={
+            "sampling": resolved.recipe.sampling.model_copy(
+                update={"adaptive": adaptive.model_copy(update={"selection": selection})}
+            )
+        }
+    )
+
+    issues = RegisteredBackendRecipeValidator().validate_recipe(recipe)
+
+    assert tuple(issue.path for issue in issues) == (
+        "sampling.adaptive.selection.minimum_risk_improvement",
+    )
+
+
 def test_cosyvoice_rejects_unsupported_adaptive_runtime_components() -> None:
     resolved = load_recipe(
         REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"

@@ -7,6 +7,7 @@ from speech_dllm.experiments.experiment_recipe import AdaptiveSamplingRecipe
 from speech_dllm.sampling import (
     AdjacentRepeatRiskScorer,
     LowestRiskCandidateSelector,
+    MinimumRiskImprovementCandidateSelector,
     NucleusTokenProposal,
     RiskThresholdRetryPolicy,
     SampledTokenProbabilityConfidence,
@@ -62,6 +63,21 @@ def test_adaptive_recipe_compiles_supported_policy_bundle() -> None:
     assert adaptive_policy_from_recipe(None) is None
 
 
+def test_adaptive_recipe_compiles_fail_closed_candidate_selection() -> None:
+    payload = adaptive_recipe().model_dump(mode="python")
+    payload["selection"] = {
+        "name": "minimum_risk_improvement",
+        "minimum_risk_improvement": 0.05,
+    }
+    recipe = AdaptiveSamplingRecipe.model_validate(payload)
+
+    policy = adaptive_policy_from_recipe(recipe)
+
+    assert policy is not None
+    assert isinstance(policy.selector, MinimumRiskImprovementCandidateSelector)
+    assert policy.selector.minimum_risk_improvement == 0.05
+
+
 @pytest.mark.parametrize(
     ("component", "unsupported_name", "message"),
     (
@@ -90,4 +106,13 @@ def test_adaptive_recipe_rejects_unimplemented_component_parameters(component: s
     recipe = AdaptiveSamplingRecipe.model_validate(payload)
 
     with pytest.raises(ValueError, match="unsupported parameters: future_option"):
+        adaptive_policy_from_recipe(recipe)
+
+
+def test_lowest_risk_recipe_rejects_minimum_improvement_option() -> None:
+    payload = adaptive_recipe().model_dump(mode="python")
+    payload["selection"]["minimum_risk_improvement"] = 0.05
+    recipe = AdaptiveSamplingRecipe.model_validate(payload)
+
+    with pytest.raises(ValueError, match="does not accept minimum_risk_improvement"):
         adaptive_policy_from_recipe(recipe)

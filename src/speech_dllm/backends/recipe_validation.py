@@ -100,14 +100,29 @@ class RegisteredBackendRecipeValidator:
                     "CosyVoice3 risk-threshold retry does not accept parameters",
                 ),
                 (
-                    adaptive.selection.name == "lowest_risk",
+                    adaptive.selection.name in {"lowest_risk", "minimum_risk_improvement"},
                     "sampling.adaptive.selection.name",
-                    "CosyVoice3 adaptive sampling supports only 'lowest_risk' selection",
+                    "CosyVoice3 adaptive sampling supports only 'lowest_risk' or "
+                    "'minimum_risk_improvement' selection",
                 ),
                 (
                     not adaptive.selection.parameters,
                     "sampling.adaptive.selection.parameters",
-                    "CosyVoice3 lowest-risk selection does not accept parameters",
+                    "CosyVoice3 adaptive selection does not accept generic parameters",
+                ),
+                (
+                    adaptive.selection.name not in {"lowest_risk", "minimum_risk_improvement"}
+                    or (
+                        adaptive.selection.name == "lowest_risk"
+                        and adaptive.selection.minimum_risk_improvement is None
+                    )
+                    or (
+                        adaptive.selection.name == "minimum_risk_improvement"
+                        and adaptive.selection.minimum_risk_improvement is not None
+                    ),
+                    "sampling.adaptive.selection.minimum_risk_improvement",
+                    "CosyVoice3 minimum-risk-improvement selection requires only its "
+                    "positive minimum_risk_improvement field",
                 ),
             )
         return tuple(self._issue(path, message) for valid, path, message in checks if not valid)

@@ -116,8 +116,7 @@ class RiskThresholdRetryPolicy:
     ) -> bool:
         _require_non_negative_integer(retries_completed, "retries_completed")
         return (
-            candidate.risk_score >= self.risk_threshold
-            and retries_completed < self.maximum_retries
+            candidate.risk_score >= self.risk_threshold and retries_completed < self.maximum_retries
         )
 
 
@@ -137,6 +136,37 @@ class LowestRiskCandidateSelector(Generic[CandidateT]):
             if candidate.risk_score < lowest_risk.risk_score:
                 lowest_risk = candidate
         return lowest_risk
+
+
+@dataclass(frozen=True, slots=True)
+class MinimumRiskImprovementCandidateSelector(Generic[CandidateT]):
+    """Keep the initial candidate unless the lowest risk improves by a safe margin."""
+
+    minimum_risk_improvement: float
+
+    def __post_init__(self) -> None:
+        _require_unit_interval(self.minimum_risk_improvement, "minimum_risk_improvement")
+        if self.minimum_risk_improvement == 0:
+            raise ValueError("minimum_risk_improvement must be strictly positive")
+
+    def select(
+        self,
+        candidates: Sequence[RiskScoredCandidate[CandidateT]],
+    ) -> RiskScoredCandidate[CandidateT]:
+        if not candidates:
+            raise ValueError("at least one risk-scored candidate is required")
+
+        initial_candidate = candidates[0]
+        lowest_risk_candidate = LowestRiskCandidateSelector[CandidateT]().select(candidates)
+        risk_improvement = initial_candidate.risk_score - lowest_risk_candidate.risk_score
+        if risk_improvement >= self.minimum_risk_improvement or math.isclose(
+            risk_improvement,
+            self.minimum_risk_improvement,
+            rel_tol=1e-12,
+            abs_tol=1e-12,
+        ):
+            return lowest_risk_candidate
+        return initial_candidate
 
 
 @dataclass(frozen=True, slots=True)

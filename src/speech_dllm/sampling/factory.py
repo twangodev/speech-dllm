@@ -11,6 +11,7 @@ from speech_dllm.sampling.adaptive import (
     AdaptiveSamplingPolicy,
     AdjacentRepeatRiskScorer,
     LowestRiskCandidateSelector,
+    MinimumRiskImprovementCandidateSelector,
     RiskThresholdRetryPolicy,
 )
 from speech_dllm.sampling.denoising_transition import HighestConfidenceTokenTransition
@@ -45,12 +46,29 @@ def adaptive_policy_from_recipe(
         raise ValueError(f"unsupported adaptive retry policy {recipe.retry.name!r}")
     _reject_parameters("adaptive retry policy", recipe.retry.name, recipe.retry.parameters)
 
-    if recipe.selection.name != "lowest_risk":
+    selection_recipe = recipe.selection
+    if selection_recipe.name == "lowest_risk":
+        if selection_recipe.minimum_risk_improvement is not None:
+            raise ValueError(
+                "adaptive candidate selector 'lowest_risk' does not accept minimum_risk_improvement"
+            )
+        selector = LowestRiskCandidateSelector()
+    elif selection_recipe.name == "minimum_risk_improvement":
+        minimum_improvement = selection_recipe.minimum_risk_improvement
+        if minimum_improvement is None:
+            raise ValueError(
+                "adaptive candidate selector 'minimum_risk_improvement' requires "
+                "minimum_risk_improvement"
+            )
+        selector = MinimumRiskImprovementCandidateSelector(
+            minimum_risk_improvement=minimum_improvement
+        )
+    else:
         raise ValueError(f"unsupported adaptive candidate selector {recipe.selection.name!r}")
     _reject_parameters(
         "adaptive candidate selector",
-        recipe.selection.name,
-        recipe.selection.parameters,
+        selection_recipe.name,
+        selection_recipe.parameters,
     )
 
     return AdaptiveSamplingPolicy(
@@ -59,7 +77,7 @@ def adaptive_policy_from_recipe(
             risk_threshold=recipe.retry.risk_threshold,
             maximum_retries=recipe.retry.maximum_retries,
         ),
-        selector=LowestRiskCandidateSelector(),
+        selector=selector,
         seed_stride=recipe.retry.seed_stride,
     )
 

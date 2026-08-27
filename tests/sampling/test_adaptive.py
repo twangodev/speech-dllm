@@ -17,6 +17,7 @@ from speech_dllm.sampling import (
     CandidateRiskScorer,
     CandidateSelector,
     LowestRiskCandidateSelector,
+    MinimumRiskImprovementCandidateSelector,
     RetryPolicy,
     RiskScoredCandidate,
     RiskThresholdRetryPolicy,
@@ -115,6 +116,62 @@ def test_lowest_risk_selector_rejects_an_empty_candidate_set() -> None:
         LowestRiskCandidateSelector[object]().select(())
 
 
+def test_minimum_improvement_selector_fails_closed_without_sufficient_improvement() -> None:
+    initial = scored_candidate("initial", 0.75)
+    selector: CandidateSelector[str] = MinimumRiskImprovementCandidateSelector[str](
+        minimum_risk_improvement=0.25
+    )
+
+    assert selector.select((initial,)) is initial
+    assert selector.select((initial, scored_candidate("tie", 0.75))) is initial
+    assert selector.select((initial, scored_candidate("slightly-lower", 0.51))) is initial
+
+
+def test_minimum_improvement_selector_chooses_first_lowest_risk_candidate_at_margin() -> None:
+    initial = scored_candidate("initial", 0.3)
+    first_lowest = scored_candidate("first-lowest", 0.2)
+    second_lowest = scored_candidate("second-lowest", 0.2)
+    selector = MinimumRiskImprovementCandidateSelector[str](minimum_risk_improvement=0.1)
+
+    selected = selector.select(
+        (
+            initial,
+            scored_candidate("sub-margin", 0.21),
+            first_lowest,
+            second_lowest,
+        )
+    )
+
+    assert selected is first_lowest
+
+
+def test_minimum_improvement_selector_rejects_an_empty_candidate_set() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        MinimumRiskImprovementCandidateSelector[object](0.1).select(())
+
+
+@pytest.mark.parametrize(
+    ("value", "error_type", "message"),
+    (
+        (0.0, ValueError, "strictly positive"),
+        (-0.01, ValueError, r"\[0, 1\]"),
+        (1.01, ValueError, r"\[0, 1\]"),
+        (float("nan"), ValueError, "finite"),
+        (float("inf"), ValueError, "finite"),
+        (True, TypeError, "real number"),
+    ),
+)
+def test_minimum_improvement_selector_requires_a_bounded_positive_margin(
+    value: object,
+    error_type: type[Exception],
+    message: str,
+) -> None:
+    with pytest.raises(error_type, match=message):
+        MinimumRiskImprovementCandidateSelector(
+            minimum_risk_improvement=value  # type: ignore[arg-type]
+        )
+
+
 def test_online_features_compare_complete_frames_and_ignore_padding() -> None:
     layout = SpeechTokenLayout(
         codebooks=(
@@ -144,9 +201,7 @@ def test_online_features_compare_complete_frames_and_ignore_padding() -> None:
     features = extract_sampling_risk_features(lattice)
     wrapped_features = extract_sampling_risk_features(GeneratedSpeechTokenLattice(lattice))
 
-    assert [item.adjacent_repeat_fraction for item in features] == pytest.approx(
-        [2 / 3, 0.0, 0.0]
-    )
+    assert [item.adjacent_repeat_fraction for item in features] == pytest.approx([2 / 3, 0.0, 0.0])
     assert wrapped_features == features
 
 

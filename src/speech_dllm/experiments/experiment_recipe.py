@@ -145,7 +145,19 @@ class RetryPolicyRecipe(StrictRecipeModel):
 
 class CandidateSelectionRecipe(StrictRecipeModel):
     name: NonEmptyString
+    minimum_risk_improvement: float | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        allow_inf_nan=False,
+    )
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def improvement_selector_requires_margin(self) -> CandidateSelectionRecipe:
+        if self.name == "minimum_risk_improvement" and self.minimum_risk_improvement is None:
+            raise ValueError("minimum_risk_improvement selection requires its improvement margin")
+        return self
 
 
 class AdaptiveSamplingRecipe(StrictRecipeModel):
