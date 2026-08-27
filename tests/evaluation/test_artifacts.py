@@ -15,6 +15,8 @@ from speech_dllm.evaluation.artifacts import (
     GenerationArtifact,
     GenerationAttemptArtifact,
     GenerationTimings,
+    RepeatSpanEvidence,
+    RepeatSpanRepairArtifact,
 )
 
 
@@ -79,6 +81,7 @@ def test_generation_artifact_round_trips_nested_adaptive_attempt_evidence(
     assert adaptive_payload["attempts"][1]["candidate_trace_path"] == "attempts/1.trace"
     assert adaptive_payload["attempts"][1]["risk_features"] == {"adjacent_repeat_fraction": 0.1}
     assert "rendering_scope" not in adaptive_payload
+    assert "repeat_span_repair" not in adaptive_payload
     restored = GenerationArtifact.read(destination)
     assert restored == artifact
     assert restored.adaptive_retry is not None
@@ -112,6 +115,43 @@ def test_generation_artifact_round_trips_selected_attempt_only_rendering(
     assert adaptive_payload["attempts"][0]["timings"]["rendering_seconds"] == 0
     assert adaptive_payload["attempts"][0]["timings"]["audio_duration_seconds"] == 0
     assert adaptive_payload["attempts"][1]["candidate_audio_path"] == "attempts/1.wav"
+    assert GenerationArtifact.read(destination) == artifact
+
+
+def test_generation_artifact_round_trips_repeat_span_repair_evidence(
+    tmp_path: Path,
+) -> None:
+    values = _selected_only_retry_values()
+    values["repeat_span_repair"] = _repeat_span_repair()
+    adaptive_retry = AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+    artifact = GenerationArtifact(
+        case=EvaluationCase("case-1", "target-1", "prompt-1"),
+        status=ArtifactStatus.SUCCEEDED,
+        recipe_digest="recipe-sha",
+        checkpoint_digest="checkpoint-sha",
+        audio_path=adaptive_retry.selected_attempt.candidate_audio_path,
+        token_path=adaptive_retry.selected_attempt.candidate_token_path,
+        trace_path=adaptive_retry.selected_attempt.candidate_trace_path,
+        timings=adaptive_retry.aggregate_timings,
+        adaptive_retry=adaptive_retry,
+    )
+    destination = tmp_path / "repeat-repair.artifact.json"
+
+    artifact.write(destination)
+
+    payload = json.loads(destination.read_text(encoding="utf-8"))
+    repair_payload = payload["adaptive_retry"]["repeat_span_repair"]
+    assert repair_payload == {
+        "minimum_run_frames": 3,
+        "sampling_steps": 10,
+        "seed": 11,
+        "spans": [
+            {"batch_index": 0, "start_frame": 0, "stop_frame": 3},
+            {"batch_index": 0, "start_frame": 4, "stop_frame": 8},
+        ],
+        "remasked_frame_count": 7,
+        "remasked_token_count": 7,
+    }
     assert GenerationArtifact.read(destination) == artifact
 
 
@@ -190,6 +230,71 @@ def test_adaptive_retry_stop_reason_must_match_final_risk_and_budget() -> None:
 
     with pytest.raises(ValueError, match="contradicts the selected risk"):
         AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+
+def test_no_repairable_spans_stops_on_risky_initial_attempt_without_retry() -> None:
+    values = _no_repairable_span_values()
+
+    artifact = AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+    assert artifact.stop_reason is AdaptiveRetryStopReason.NO_REPAIRABLE_SPANS
+    assert artifact.retry_count == 0
+    assert artifact.selected_attempt_index == 0
+    assert artifact.selected_attempt.risk_score >= artifact.risk_threshold
+
+    risky_retry = _adaptive_retry_values()
+    risky_retry["stop_reason"] = AdaptiveRetryStopReason.NO_REPAIRABLE_SPANS
+    with pytest.raises(ValueError, match="requires zero retries"):
+        AdaptiveRetryArtifact(**risky_retry)  # type: ignore[arg-type]
+
+    acceptable = _no_repairable_span_values()
+    attempts = acceptable["attempts"]
+    assert isinstance(attempts, tuple)
+    acceptable["attempts"] = (replace(attempts[0], risk_score=0.1),)
+    with pytest.raises(ValueError, match="contradicts an acceptable risk"):
+        AdaptiveRetryArtifact(**acceptable)  # type: ignore[arg-type]
+
+
+def test_repeat_span_repair_matches_exactly_one_repair_attempt() -> None:
+    values = _selected_only_retry_values()
+    values["repeat_span_repair"] = _repeat_span_repair()
+
+    AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+    values["repeat_span_repair"] = replace(_repeat_span_repair(), seed=12)
+    with pytest.raises(ValueError, match="seed must match"):
+        AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+    values["repeat_span_repair"] = replace(_repeat_span_repair(), sampling_steps=9)
+    with pytest.raises(ValueError, match="sampling steps must match"):
+        AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+    no_retry = _no_repairable_span_values()
+    no_retry.update(
+        maximum_retries=0,
+        stop_reason=AdaptiveRetryStopReason.RETRY_BUDGET_EXHAUSTED,
+        repeat_span_repair=_repeat_span_repair(),
+    )
+    with pytest.raises(ValueError, match="exactly one repair attempt"):
+        AdaptiveRetryArtifact(**no_retry)  # type: ignore[arg-type]
+
+
+def test_repeat_span_repair_validates_order_coverage_and_codebook_count() -> None:
+    repair = _repeat_span_repair()
+
+    with pytest.raises(ValueError, match="ordered"):
+        replace(repair, spans=tuple(reversed(repair.spans)))
+    with pytest.raises(ValueError, match="span coverage"):
+        replace(repair, remasked_frame_count=8)
+    with pytest.raises(ValueError, match="fractional codebook"):
+        replace(repair, remasked_token_count=8)
+    with pytest.raises(ValueError, match="shorter than minimum"):
+        replace(
+            repair,
+            spans=(RepeatSpanEvidence(0, 0, 2),),
+            remasked_frame_count=2,
+            remasked_token_count=2,
+        )
 
 
 def _adaptive_retry_artifact() -> AdaptiveRetryArtifact:
@@ -281,3 +386,33 @@ def _selected_only_retry_values() -> dict[str, object]:
         rendering_scope=AdaptiveRetryRenderingScope.SELECTED_ATTEMPT,
     )
     return values
+
+
+def _no_repairable_span_values() -> dict[str, object]:
+    initial = _adaptive_retry_values()["attempts"]
+    assert isinstance(initial, tuple)
+    initial_attempt = initial[0]
+    return {
+        "policy_identity": "adjacent-repeat-targeted-repair-v1",
+        "risk_threshold": 0.5,
+        "maximum_retries": 1,
+        "retry_count": 0,
+        "selected_attempt_index": 0,
+        "stop_reason": AdaptiveRetryStopReason.NO_REPAIRABLE_SPANS,
+        "attempts": (initial_attempt,),
+        "aggregate_timings": initial_attempt.timings,
+    }
+
+
+def _repeat_span_repair() -> RepeatSpanRepairArtifact:
+    return RepeatSpanRepairArtifact(
+        minimum_run_frames=3,
+        sampling_steps=10,
+        seed=11,
+        spans=(
+            RepeatSpanEvidence(0, 0, 3),
+            RepeatSpanEvidence(0, 4, 8),
+        ),
+        remasked_frame_count=7,
+        remasked_token_count=7,
+    )

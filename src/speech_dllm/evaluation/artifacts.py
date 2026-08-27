@@ -24,6 +24,7 @@ class AdaptiveRetryStopReason(str, Enum):
 
     RISK_BELOW_THRESHOLD = "risk_below_threshold"
     RETRY_BUDGET_EXHAUSTED = "retry_budget_exhausted"
+    NO_REPAIRABLE_SPANS = "no_repairable_spans"
 
 
 class AdaptiveRetryRenderingScope(str, Enum):
@@ -31,6 +32,74 @@ class AdaptiveRetryRenderingScope(str, Enum):
 
     ALL_ATTEMPTS = "all_attempts"
     SELECTED_ATTEMPT = "selected_attempt"
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatSpanEvidence:
+    """One half-open repeated-frame span selected for targeted repair."""
+
+    batch_index: int
+    start_frame: int
+    stop_frame: int
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("batch_index", self.batch_index),
+            ("start_frame", self.start_frame),
+            ("stop_frame", self.stop_frame),
+        ):
+            _require_non_negative_integer(value, name)
+        if self.stop_frame <= self.start_frame:
+            raise ValueError("repeat span stop_frame must be greater than start_frame")
+
+    @property
+    def frame_count(self) -> int:
+        return self.stop_frame - self.start_frame
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatSpanRepairArtifact:
+    """Exact repeated spans and bounded sampling work used for one repair attempt."""
+
+    minimum_run_frames: int
+    sampling_steps: int
+    seed: int
+    spans: tuple[RepeatSpanEvidence, ...]
+    remasked_frame_count: int
+    remasked_token_count: int
+
+    def __post_init__(self) -> None:
+        _require_positive_integer(self.minimum_run_frames, "minimum_run_frames")
+        if self.minimum_run_frames < 2:
+            raise ValueError("minimum_run_frames must be at least two")
+        _require_positive_integer(self.sampling_steps, "sampling_steps")
+        _require_non_negative_integer(self.seed, "seed")
+        _require_repeat_span_tuple(self.spans)
+        _require_positive_integer(self.remasked_frame_count, "remasked_frame_count")
+        _require_positive_integer(self.remasked_token_count, "remasked_token_count")
+        self._validate_spans()
+
+    def _validate_spans(self) -> None:
+        observed_order = tuple(
+            (span.batch_index, span.start_frame, span.stop_frame) for span in self.spans
+        )
+        if observed_order != tuple(sorted(observed_order)):
+            raise ValueError("repeat repair spans must be ordered by batch and frame")
+        for previous, current in zip(self.spans, self.spans[1:], strict=False):
+            if (
+                previous.batch_index == current.batch_index
+                and current.start_frame < previous.stop_frame
+            ):
+                raise ValueError("repeat repair spans cannot overlap")
+        if any(span.frame_count < self.minimum_run_frames for span in self.spans):
+            raise ValueError("repeat repair span is shorter than minimum_run_frames")
+        expected_frame_count = sum(span.frame_count for span in self.spans)
+        if self.remasked_frame_count != expected_frame_count:
+            raise ValueError("remasked_frame_count must equal the ordered span coverage")
+        if self.remasked_token_count < self.remasked_frame_count:
+            raise ValueError("remasked_token_count cannot be smaller than remasked_frame_count")
+        if self.remasked_token_count % self.remasked_frame_count != 0:
+            raise ValueError("remasked token and frame counts imply a fractional codebook count")
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +196,7 @@ class AdaptiveRetryArtifact:
     attempts: tuple[GenerationAttemptArtifact, ...]
     aggregate_timings: GenerationTimings
     rendering_scope: AdaptiveRetryRenderingScope = AdaptiveRetryRenderingScope.ALL_ATTEMPTS
+    repeat_span_repair: RepeatSpanRepairArtifact | None = None
     shared_overhead_seconds: float = 0.0
 
     def __post_init__(self) -> None:
@@ -166,12 +236,36 @@ class AdaptiveRetryArtifact:
                 raise ValueError("retry budget is not exhausted")
             if selected_risk < self.risk_threshold:
                 raise ValueError("budget-exhausted stop reason contradicts the selected risk")
+        if self.stop_reason == AdaptiveRetryStopReason.NO_REPAIRABLE_SPANS:
+            if self.retry_count != 0:
+                raise ValueError("no-repairable-spans stop requires zero retries")
+            if self.selected_attempt_index != 0:
+                raise ValueError("no-repairable-spans stop requires the initial attempt")
+            if selected_risk < self.risk_threshold:
+                raise ValueError("no-repairable-spans stop contradicts an acceptable risk")
+            if self.repeat_span_repair is not None:
+                raise ValueError("no-repairable-spans stop cannot contain repair evidence")
+        self._validate_repeat_span_repair()
         self._validate_rendering_scope()
         self._validate_aggregate_timings()
 
     @property
     def selected_attempt(self) -> GenerationAttemptArtifact:
         return self.attempts[self.selected_attempt_index]
+
+    def _validate_repeat_span_repair(self) -> None:
+        repair = self.repeat_span_repair
+        if repair is None:
+            return
+        if self.retry_count != 1 or len(self.attempts) != 2:
+            raise ValueError("repeat-span repair evidence requires exactly one repair attempt")
+        repair_attempt = self.attempts[1]
+        if repair.seed != repair_attempt.seed:
+            raise ValueError("repeat-span repair seed must match the repair attempt")
+        if repair.sampling_steps != repair_attempt.timings.denoiser_calls:
+            raise ValueError("repeat-span repair sampling steps must match denoiser calls")
+        if self.stop_reason == AdaptiveRetryStopReason.NO_REPAIRABLE_SPANS:
+            raise ValueError("no-repairable-spans stop cannot contain repair evidence")
 
     def _validate_rendering_scope(self) -> None:
         rendered_indices = tuple(
@@ -260,6 +354,10 @@ class GenerationArtifact:
             adaptive_payload = payload.get("adaptive_retry")
             if isinstance(adaptive_payload, dict):
                 adaptive_payload.pop("rendering_scope", None)
+        if self.adaptive_retry is not None and self.adaptive_retry.repeat_span_repair is None:
+            adaptive_payload = payload.get("adaptive_retry")
+            if isinstance(adaptive_payload, dict):
+                adaptive_payload.pop("repeat_span_repair", None)
         return payload
 
     def write(self, path: str | Path) -> None:
@@ -276,6 +374,12 @@ def _require_non_negative_integer(value: object, name: str) -> None:
         raise TypeError(f"{name} must be an integer")
     if value < 0:
         raise ValueError(f"{name} must be non-negative")
+
+
+def _require_positive_integer(value: object, name: str) -> None:
+    _require_non_negative_integer(value, name)
+    if isinstance(value, int) and value == 0:
+        raise ValueError(f"{name} must be positive")
 
 
 def _require_finite_number(value: object, name: str) -> None:
@@ -325,3 +429,12 @@ def _require_attempt_tuple(value: object) -> None:
         raise TypeError("attempts must be a tuple")
     if not value:
         raise ValueError("attempts cannot be empty")
+
+
+def _require_repeat_span_tuple(value: object) -> None:
+    if not isinstance(value, tuple):
+        raise TypeError("repeat repair spans must be a tuple")
+    if not value:
+        raise ValueError("repeat repair spans cannot be empty")
+    if not all(isinstance(span, RepeatSpanEvidence) for span in value):
+        raise TypeError("repeat repair spans must contain RepeatSpanEvidence")

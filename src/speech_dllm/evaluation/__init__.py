@@ -32,6 +32,8 @@ from speech_dllm.evaluation.artifacts import (
     GenerationArtifact,
     GenerationAttemptArtifact,
     GenerationTimings,
+    RepeatSpanEvidence,
+    RepeatSpanRepairArtifact,
 )
 from speech_dllm.evaluation.evaluation_run import SpeechEvaluationRun
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
@@ -155,6 +157,8 @@ __all__ = [
     "ReferencePacingReport",
     "ReferencePacingSummary",
     "ReferencePacingVerdict",
+    "RepeatSpanEvidence",
+    "RepeatSpanRepairArtifact",
     "SamplingStepAnalysis",
     "SamplingTraceAnalysisReport",
     "SamplingTraceRecord",
