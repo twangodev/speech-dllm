@@ -87,5 +87,6 @@ def test_reference_pacing_scores_prompt_and_target_rate_fidelity(tmp_path: Path)
     assert report.summary.mean_absolute_relative_duration_error == 0
     assert report.summary.p50_generated_to_reference_duration_ratio == 1
     assert report.summary.prompt_generation_rate_correlation == 1
+    assert report.summary.prompt_reference_rate_correlation == 1
     assert report.summary.reference_generation_rate_correlation == 1
     assert (run_directory / "reference-pacing-seed-7.json").is_file()

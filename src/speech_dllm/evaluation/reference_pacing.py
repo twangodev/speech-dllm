@@ -50,6 +50,7 @@ class ReferencePacingSummary(BaseModel):
     mean_prompt_characters_per_second: float = Field(gt=0)
     mean_reference_characters_per_second: float | None = Field(default=None, gt=0)
     prompt_generation_rate_correlation: float | None = Field(default=None, ge=-1, le=1)
+    prompt_reference_rate_correlation: float | None = Field(default=None, ge=-1, le=1)
     reference_generation_rate_correlation: float | None = Field(
         default=None,
         ge=-1,
@@ -108,6 +109,9 @@ def score_reference_pacing(
     reference_generated_rates = tuple(
         record.generated_characters_per_second for record in reference_records
     )
+    reference_prompt_rates = tuple(
+        record.prompt_characters_per_second for record in reference_records
+    )
     duration_ratios = tuple(
         _required_optional_value(record.generated_to_reference_duration_ratio)
         for record in reference_records
@@ -130,6 +134,11 @@ def score_reference_pacing(
         prompt_generation_rate_correlation=_pearson_correlation(
             prompt_rates,
             generated_rates,
+        ),
+        prompt_reference_rate_correlation=(
+            _pearson_correlation(reference_prompt_rates, reference_rates)
+            if reference_rates
+            else None
         ),
         reference_generation_rate_correlation=(
             _pearson_correlation(reference_rates, reference_generated_rates)
