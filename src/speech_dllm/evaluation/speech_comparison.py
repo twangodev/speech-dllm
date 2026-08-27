@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from speech_dllm.evaluation.artifacts import GenerationArtifact
 from speech_dllm.evaluation.json_io import write_json_atomically
@@ -102,8 +102,16 @@ class SpeechEvaluationRecord(BaseModel):
     )
     token_rtf: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
+    generation_attempt_count: int = Field(default=1, gt=0)
+    generation_retry_count: int = Field(default=0, ge=0)
     speaker_similarity: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
     speaker_similarity_model_digest: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_generation_attempt_counts(self) -> SpeechEvaluationRecord:
+        if self.generation_retry_count != self.generation_attempt_count - 1:
+            raise ValueError("generation retries must equal attempts after the initial candidate")
+        return self
 
     @classmethod
     def read(cls, path: str | Path) -> SpeechEvaluationRecord:
@@ -145,6 +153,10 @@ class SpeechEvaluationSummary(BaseModel):
     mean_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     p50_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
     p95_end_to_end_rtf: float = Field(ge=0, allow_inf_nan=False)
+    mean_generation_attempt_count: float = Field(default=1, ge=1, allow_inf_nan=False)
+    generation_retry_count: int = Field(default=0, ge=0)
+    retry_sample_count: int = Field(default=0, ge=0)
+    retry_sample_fraction: float = Field(default=0, ge=0, le=1, allow_inf_nan=False)
     speaker_similarity_model_digest: str | None = Field(default=None, min_length=1)
     mean_speaker_similarity: float | None = Field(
         default=None,
@@ -242,6 +254,9 @@ class SpeechComparisonRunner:
             case, seed, sample_id, audio_path, artifact_path, record_path, artifact = pending_sample
             score = seed_tts_english_word_error_rate(case.target_text, hypothesis)
             audio_duration_seconds = _audio_duration_seconds(artifact)
+            generation_attempt_count, generation_retry_count = _generation_attempt_counts(
+                artifact
+            )
             record = SpeechEvaluationRecord(
                 sample_id=sample_id,
                 case_id=case.case_id,
@@ -266,6 +281,8 @@ class SpeechComparisonRunner:
                 ),
                 token_rtf=_optional_metric(artifact, "token_rtf"),
                 end_to_end_rtf=_required_metric(artifact, "end_to_end_rtf"),
+                generation_attempt_count=generation_attempt_count,
+                generation_retry_count=generation_retry_count,
             )
             record.write(record_path)
             completed_records.append(record)
@@ -347,6 +364,13 @@ def _qualify_record(
         raise FileNotFoundError(
             f"existing evaluation record has missing evidence: {record.sample_id}"
         )
+    artifact = GenerationArtifact.read(record.artifact_path)
+    expected_attempts, expected_retries = _generation_attempt_counts(artifact)
+    if (
+        record.generation_attempt_count,
+        record.generation_retry_count,
+    ) != (expected_attempts, expected_retries):
+        raise ValueError("existing evaluation record does not match adaptive attempt evidence")
 
 
 def _required_metric(artifact: GenerationArtifact, name: str) -> float:
@@ -371,6 +395,12 @@ def _audio_duration_seconds(artifact: GenerationArtifact) -> float:
     if duration <= 0:
         raise ValueError("generated audio duration must be positive")
     return duration
+
+
+def _generation_attempt_counts(artifact: GenerationArtifact) -> tuple[int, int]:
+    if artifact.adaptive_retry is None:
+        return 1, 0
+    return len(artifact.adaptive_retry.attempts), artifact.adaptive_retry.retry_count
 
 
 def _non_whitespace_character_count(text: str) -> int:
@@ -476,6 +506,8 @@ def _summarize(
     if token_rtfs and len(token_rtfs) != len(records):
         raise ValueError("token RTF must be present for every record or omitted for every record")
     end_to_end_rtfs = tuple(record.end_to_end_rtf for record in records)
+    generation_retry_count = sum(record.generation_retry_count for record in records)
+    retry_sample_count = sum(record.generation_retry_count > 0 for record in records)
     audio_durations = tuple(
         _required_record_metric(record, "audio_duration_seconds") for record in records
     )
@@ -539,6 +571,12 @@ def _summarize(
         mean_end_to_end_rtf=statistics.fmean(end_to_end_rtfs),
         p50_end_to_end_rtf=_nearest_rank_percentile(end_to_end_rtfs, 0.50),
         p95_end_to_end_rtf=_nearest_rank_percentile(end_to_end_rtfs, 0.95),
+        mean_generation_attempt_count=statistics.fmean(
+            record.generation_attempt_count for record in records
+        ),
+        generation_retry_count=generation_retry_count,
+        retry_sample_count=retry_sample_count,
+        retry_sample_fraction=retry_sample_count / len(records),
         speaker_similarity_model_digest=similarity_model_digest,
         mean_speaker_similarity=(
             statistics.fmean(speaker_similarities) if speaker_similarities else None

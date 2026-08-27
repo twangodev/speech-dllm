@@ -104,6 +104,8 @@ class WandbSpeechEvaluationObserver:
                     "target_characters_per_second",
                     "token_rtf",
                     "end_to_end_rtf",
+                    "generation_attempt_count",
+                    "generation_retry_count",
                     "speaker_similarity",
                     "audio",
                 ]
@@ -128,6 +130,8 @@ class WandbSpeechEvaluationObserver:
             record.target_characters_per_second,
             record.token_rtf,
             record.end_to_end_rtf,
+            record.generation_attempt_count,
+            record.generation_retry_count,
             record.speaker_similarity,
             self._module.Audio(
                 str(record.audio_path),
@@ -164,6 +168,12 @@ class WandbSpeechEvaluationObserver:
             "evaluation/mean_end_to_end_rtf": summary.mean_end_to_end_rtf,
             "evaluation/p50_end_to_end_rtf": summary.p50_end_to_end_rtf,
             "evaluation/p95_end_to_end_rtf": summary.p95_end_to_end_rtf,
+            "evaluation/mean_generation_attempt_count": (
+                summary.mean_generation_attempt_count
+            ),
+            "evaluation/generation_retry_count": summary.generation_retry_count,
+            "evaluation/retry_sample_count": summary.retry_sample_count,
+            "evaluation/retry_sample_fraction": summary.retry_sample_fraction,
         }
         if summary.mean_token_rtf is not None:
             payload["evaluation/mean_token_rtf"] = summary.mean_token_rtf

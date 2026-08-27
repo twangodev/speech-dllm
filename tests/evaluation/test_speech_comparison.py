@@ -5,9 +5,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from speech_dllm.evaluation import (
+    AdaptiveRetryArtifact,
+    AdaptiveRetryStopReason,
     ArtifactStatus,
     EvaluationCase,
     GenerationArtifact,
+    GenerationAttemptArtifact,
+    GenerationTimings,
     SpeechComparisonRunner,
     SpeechEvaluationCase,
     SpeechEvaluationManifest,
@@ -19,9 +23,15 @@ class FixtureGenerator:
     checkpoint_digest = "checkpoint-sha"
     checkpoint_step = 100_000
 
-    def __init__(self, *, report_token_rtf: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        report_token_rtf: bool = True,
+        report_adaptive_retry: bool = False,
+    ) -> None:
         self.generated: list[tuple[str, int]] = []
         self.report_token_rtf = report_token_rtf
+        self.report_adaptive_retry = report_adaptive_retry
 
     def generate(
         self,
@@ -32,6 +42,9 @@ class FixtureGenerator:
     ) -> GenerationArtifact:
         self.generated.append((case.case_id, seed))
         output_audio_path.write_bytes(b"generated waveform")
+        adaptive_retry = _adaptive_retry_artifact(output_audio_path, seed)
+        if not self.report_adaptive_retry:
+            adaptive_retry = None
         artifact = GenerationArtifact(
             case=EvaluationCase(
                 case_id=case.case_id,
@@ -47,6 +60,7 @@ class FixtureGenerator:
                 "audio_duration_seconds": seed / 10,
                 "end_to_end_rtf": seed / 50,
             },
+            adaptive_retry=adaptive_retry,
         )
         artifact.write(output_audio_path.with_name(f"{output_audio_path.stem}.artifact.json"))
         return artifact
@@ -195,6 +209,27 @@ def test_comparison_runner_allows_backends_without_token_stage_timings(tmp_path:
     assert summary.p95_token_rtf is None
 
 
+def test_comparison_runner_summarizes_adaptive_attempts_and_retry_rate(tmp_path: Path) -> None:
+    manifest = _manifest(tmp_path)
+    output_directory = tmp_path / "evaluation"
+
+    summary = SpeechComparisonRunner(
+        FixtureGenerator(report_adaptive_retry=True),
+        FixtureTranscriber(("The morning light filled the quiet room.",)),
+        output_directory,
+        transcription_batch_size=4,
+    ).run(manifest, seeds=(7,))
+
+    assert summary.mean_generation_attempt_count == 2
+    assert summary.generation_retry_count == 1
+    assert summary.retry_sample_count == 1
+    assert summary.retry_sample_fraction == 1
+    record = next((output_directory / "records").glob("*.json"))
+    payload = json.loads(record.read_text(encoding="utf-8"))
+    assert payload["generation_attempt_count"] == 2
+    assert payload["generation_retry_count"] == 1
+
+
 def test_comparison_runner_enriches_existing_records_with_speaker_similarity(
     tmp_path: Path,
 ) -> None:
@@ -223,3 +258,41 @@ def test_comparison_runner_enriches_existing_records_with_speaker_similarity(
     assert summary.speaker_similarity_model_digest == "speaker-model-sha"
     record = next((output_directory / "records").glob("*.json"))
     assert json.loads(record.read_text(encoding="utf-8"))["speaker_similarity"] == 0.75
+
+
+def _adaptive_retry_artifact(audio_path: Path, seed: int) -> AdaptiveRetryArtifact:
+    attempts = tuple(
+        GenerationAttemptArtifact(
+            attempt_index=index,
+            seed=seed + index,
+            risk_score=risk,
+            risk_features={"adjacent_repeat_fraction": risk},
+            timings=GenerationTimings(
+                denoising_seconds=0.1,
+                rendering_seconds=0.1,
+                end_to_end_seconds=0.3,
+                audio_duration_seconds=seed / 10,
+                denoiser_calls=16,
+            ),
+            candidate_artifact_path=audio_path.with_name(f"attempt-{index}.artifact.json"),
+            candidate_audio_path=audio_path.with_name(f"attempt-{index}.wav"),
+            candidate_token_path=audio_path.with_name(f"attempt-{index}.tokens"),
+        )
+        for index, risk in enumerate((0.8, 0.2))
+    )
+    return AdaptiveRetryArtifact(
+        policy_identity="adjacent-repeat-threshold-v1",
+        risk_threshold=0.5,
+        maximum_retries=1,
+        retry_count=1,
+        selected_attempt_index=1,
+        stop_reason=AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD,
+        attempts=attempts,
+        aggregate_timings=GenerationTimings(
+            denoising_seconds=0.2,
+            rendering_seconds=0.2,
+            end_to_end_seconds=0.6,
+            audio_duration_seconds=seed / 10,
+            denoiser_calls=32,
+        ),
+    )

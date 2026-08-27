@@ -92,6 +92,8 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
             target_characters_per_second=10,
             token_rtf=0.15,
             end_to_end_rtf=0.27,
+            generation_attempt_count=2,
+            generation_retry_count=1,
             speaker_similarity=0.75,
             speaker_similarity_model_digest="speaker-model-sha",
         )
@@ -125,6 +127,10 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
             mean_end_to_end_rtf=0.27,
             p50_end_to_end_rtf=0.27,
             p95_end_to_end_rtf=0.27,
+            mean_generation_attempt_count=2,
+            generation_retry_count=1,
+            retry_sample_count=1,
+            retry_sample_fraction=1,
             speaker_similarity_model_digest="speaker-model-sha",
             mean_speaker_similarity=0.75,
             p50_speaker_similarity=0.75,
@@ -142,4 +148,9 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
     assert fake_wandb.run.logged[0]["evaluation/wer"] == 0
     assert fake_wandb.run.logged[0]["evaluation/p05_target_words_per_second"] == 4 / 3
     assert fake_wandb.run.logged[0]["evaluation/mean_speaker_similarity"] == 0.75
+    assert fake_wandb.run.logged[0]["evaluation/retry_sample_fraction"] == 1
+    assert fake_wandb.table.columns[-4:-2] == [
+        "generation_attempt_count",
+        "generation_retry_count",
+    ]
     assert fake_wandb.run.finished_with == 0
