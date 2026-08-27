@@ -41,6 +41,8 @@ from speech_dllm.evaluation import (
     GenerationArtifact,
     GenerationAttemptArtifact,
     GenerationTimings,
+    RepeatSpanEvidence,
+    RepeatSpanRepairArtifact,
 )
 from speech_dllm.experiments import ResolvedRecipe
 from speech_dllm.generation import (
@@ -50,15 +52,20 @@ from speech_dllm.generation import (
     SpeechGenerationResult,
     SpeechGenerator,
     SpeechTokenGenerationResult,
+    TargetedRepeatSpanRepairGenerator,
 )
 from speech_dllm.length import PromptTextRatioLength, WeightedCharacterCount
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
 from speech_dllm.sampling import (
     AdaptiveSamplingPolicy,
+    IterativeMaskedSampler,
+    MaximalIdenticalFrameRunDetector,
+    RepeatSpanRepairPlan,
     RiskThresholdRetryPolicy,
     SamplingRiskFeatures,
     adaptive_policy_from_recipe,
     extract_sampling_risk_features,
+    repair_sampler_from_recipe,
     sampler_from_recipe,
 )
 from speech_dllm.training import TrainingCheckpointStore
@@ -85,6 +92,28 @@ class _GenerationEvidencePaths:
 
 
 @dataclass(frozen=True, slots=True)
+class _AdaptiveTokenGeneration:
+    """Adaptive candidates plus the exact work needed to explain each attempt."""
+
+    generation: AdaptiveGenerationResult[SpeechTokenGenerationResult]
+    policy_identity: str
+    fallback_denoiser_calls: tuple[int, ...]
+    repair_requested: bool = False
+    repair_plan: RepeatSpanRepairPlan | None = None
+    repair_minimum_run_frames: int | None = None
+
+    def __post_init__(self) -> None:
+        if len(self.fallback_denoiser_calls) != len(self.generation.attempts):
+            raise ValueError("each adaptive attempt requires a denoiser-call fallback")
+        if self.repair_requested != (self.repair_plan is not None):
+            raise ValueError("requested targeted repair requires an explicit repair plan")
+        if (self.repair_plan is None) != (self.repair_minimum_run_frames is None):
+            raise ValueError(
+                "targeted repair plan and minimum run length must be recorded together"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class CosyVoice3InferenceSession:
     """Keep one restored CosyVoice checkpoint resident across many samples."""
 
@@ -99,6 +128,7 @@ class CosyVoice3InferenceSession:
     checkpoint_digest: str
     checkpoint_step: int | None
     adaptive_policy: AdaptiveSamplingPolicy[SpeechTokenGenerationResult] | None = None
+    repair_sampler: IterativeMaskedSampler[CosyVoice3Conditioning] | None = None
 
     @classmethod
     def load(
@@ -165,6 +195,8 @@ class CosyVoice3InferenceSession:
         denoiser_module.eval()
         checkpoint_step_value = training_state.get("global_step")
         checkpoint_step = int(checkpoint_step_value) if checkpoint_step_value is not None else None
+        sampler = sampler_from_recipe(recipe.sampling)
+        adaptive_recipe = recipe.sampling.adaptive
         return cls(
             resolved_recipe=resolved_recipe,
             device=selected_device,
@@ -172,7 +204,7 @@ class CosyVoice3InferenceSession:
             speech_generator=SpeechGenerator(
                 generated_layout=loaded.backend.generated_layout,
                 denoiser=loaded.backend.denoiser,
-                sampler=sampler_from_recipe(recipe.sampling),
+                sampler=sampler,
                 lattice_completer=loaded.backend.lattice_completer,
                 waveform_renderer=loaded.backend.waveform_renderer,
             ),
@@ -181,6 +213,13 @@ class CosyVoice3InferenceSession:
             adaptive_policy=cast(
                 AdaptiveSamplingPolicy[SpeechTokenGenerationResult] | None,
                 adaptive_policy_from_recipe(recipe.sampling.adaptive),
+            ),
+            repair_sampler=cast(
+                IterativeMaskedSampler[CosyVoice3Conditioning] | None,
+                repair_sampler_from_recipe(
+                    sampler,
+                    adaptive_recipe.repair if adaptive_recipe is not None else None,
+                ),
             ),
         )
 
@@ -307,15 +346,13 @@ class CosyVoice3InferenceSession:
         policy = self.adaptive_policy
         if policy is None:
             raise RuntimeError("adaptive generation requires an adaptive policy")
-        adaptive_generation = AdaptiveCandidateGenerator(policy).generate(
-            initial_seed=selected_seed,
-            candidate_factory=lambda attempt_seed: self._generate_token_candidate(
-                prepared,
-                predicted_lengths,
-                attempt_seed,
-            ),
-            feature_extractor=_single_candidate_risk_features,
+        outcome = self._generate_adaptive_tokens(
+            policy,
+            prepared=prepared,
+            predicted_lengths=predicted_lengths,
+            selected_seed=selected_seed,
         )
+        adaptive_generation = outcome.generation
         selected_generation = self.speech_generator.render_tokens(
             adaptive_generation.selected_attempt.scored_candidate.candidate,
             completion_conditioning=prepared.renderer,
@@ -337,7 +374,7 @@ class CosyVoice3InferenceSession:
                 checkpoint_digest=self.checkpoint_digest,
                 requested_length_frames=requested_length_frames,
                 predicted_length_frames=int(predicted_lengths[0].item()),
-                fallback_denoiser_calls=self.resolved_recipe.recipe.sampling.steps,
+                fallback_denoiser_calls=outcome.fallback_denoiser_calls[attempt.attempt_index],
             )
             for attempt in adaptive_generation.attempts
         )
@@ -356,13 +393,14 @@ class CosyVoice3InferenceSession:
         if not isinstance(retry_policy, RiskThresholdRetryPolicy):
             raise TypeError("CosyVoice adaptive generation requires risk-threshold retry")
         selected_risk = selected_attempt.risk_score
-        stop_reason = (
-            AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD
-            if selected_risk < retry_policy.risk_threshold
-            else AdaptiveRetryStopReason.RETRY_BUDGET_EXHAUSTED
+        stop_reason = _adaptive_stop_reason(
+            outcome,
+            selected_risk=selected_risk,
+            risk_threshold=retry_policy.risk_threshold,
         )
+        repeat_span_repair = _repeat_span_repair_artifact(outcome, attempt_artifacts)
         adaptive_retry = AdaptiveRetryArtifact(
-            policy_identity="adjacent-repeat-threshold-v1",
+            policy_identity=outcome.policy_identity,
             risk_threshold=retry_policy.risk_threshold,
             maximum_retries=retry_policy.maximum_retries,
             retry_count=adaptive_generation.retry_count,
@@ -371,6 +409,7 @@ class CosyVoice3InferenceSession:
             attempts=attempt_artifacts,
             aggregate_timings=aggregate_timings,
             rendering_scope=AdaptiveRetryRenderingScope.SELECTED_ATTEMPT,
+            repeat_span_repair=repeat_span_repair,
             shared_overhead_seconds=shared_overhead_seconds,
         )
         audio_duration_seconds = aggregate_timings.audio_duration_seconds
@@ -396,6 +435,73 @@ class CosyVoice3InferenceSession:
         )
         artifact.write(output_paths.artifact)
         return _sample_result(output_paths, artifact, self.checkpoint_step)
+
+    def _generate_adaptive_tokens(
+        self,
+        policy: AdaptiveSamplingPolicy[SpeechTokenGenerationResult],
+        *,
+        prepared: CosyVoice3PreparedConditioning,
+        predicted_lengths: torch.Tensor,
+        selected_seed: int,
+    ) -> _AdaptiveTokenGeneration:
+        sampling_recipe = self.resolved_recipe.recipe.sampling
+        adaptive_recipe = sampling_recipe.adaptive
+        repair_recipe = adaptive_recipe.repair if adaptive_recipe is not None else None
+        if repair_recipe is None:
+            generation = AdaptiveCandidateGenerator(policy).generate(
+                initial_seed=selected_seed,
+                candidate_factory=lambda attempt_seed: self._generate_token_candidate(
+                    prepared,
+                    predicted_lengths,
+                    attempt_seed,
+                ),
+                feature_extractor=_single_candidate_risk_features,
+            )
+            return _AdaptiveTokenGeneration(
+                generation=generation,
+                policy_identity="adjacent-repeat-threshold-v1",
+                fallback_denoiser_calls=(sampling_recipe.steps,) * len(generation.attempts),
+            )
+
+        repair_sampler = self.repair_sampler
+        if repair_sampler is None:
+            raise RuntimeError("targeted repair recipe requires a repair sampler")
+        initial_started = perf_counter()
+        initial_candidate = self._generate_token_candidate(
+            prepared,
+            predicted_lengths,
+            selected_seed,
+        )
+        repair = TargetedRepeatSpanRepairGenerator(policy).generate(
+            initial_candidate=initial_candidate,
+            initial_seed=selected_seed,
+            initial_elapsed_seconds=perf_counter() - initial_started,
+            feature_extractor=_single_candidate_risk_features,
+            repair_plan_factory=lambda candidate: MaximalIdenticalFrameRunDetector(
+                repair_recipe.minimum_run_frames
+            ).detect(candidate.generated_tokens),
+            repair_factory=lambda plan, attempt_seed: self._repair_token_candidate(
+                initial_candidate,
+                plan,
+                prepared=prepared,
+                repair_sampler=repair_sampler,
+                seed=attempt_seed,
+            ),
+        )
+        generation = repair.generation
+        fallback_denoiser_calls = (sampling_recipe.steps,)
+        if repair.repaired:
+            fallback_denoiser_calls += (repair_recipe.sampling_steps,)
+        return _AdaptiveTokenGeneration(
+            generation=generation,
+            policy_identity="adjacent-repeat-targeted-repair-v1",
+            fallback_denoiser_calls=fallback_denoiser_calls,
+            repair_requested=repair.repair_requested,
+            repair_plan=repair.repair_plan,
+            repair_minimum_run_frames=(
+                repair_recipe.minimum_run_frames if repair.repair_requested else None
+            ),
+        )
 
     def _generate_candidate(
         self,
@@ -423,6 +529,25 @@ class CosyVoice3InferenceSession:
         return self.speech_generator.generate_tokens(
             target_lengths=predicted_lengths,
             denoiser_conditioning=prepared.denoiser,
+            random_generator=random_generator,
+            record_trace=self.resolved_recipe.recipe.sampling.collect_traces,
+        )
+
+    def _repair_token_candidate(
+        self,
+        initial_candidate: SpeechTokenGenerationResult,
+        repair_plan: RepeatSpanRepairPlan,
+        *,
+        prepared: CosyVoice3PreparedConditioning,
+        repair_sampler: IterativeMaskedSampler[CosyVoice3Conditioning],
+        seed: int,
+    ) -> SpeechTokenGenerationResult:
+        random_generator = torch.Generator(device=self.device).manual_seed(seed)
+        return self.speech_generator.repair_tokens(
+            initial_candidate,
+            repair_plan.token_positions,
+            denoiser_conditioning=prepared.denoiser,
+            repair_sampler=repair_sampler,
             random_generator=random_generator,
             record_trace=self.resolved_recipe.recipe.sampling.collect_traces,
         )
@@ -461,6 +586,50 @@ def _single_candidate_risk_features(
     if len(features) != 1:
         raise ValueError("CosyVoice sample generation requires exactly one candidate")
     return features[0]
+
+
+def _adaptive_stop_reason(
+    outcome: _AdaptiveTokenGeneration,
+    *,
+    selected_risk: float,
+    risk_threshold: float,
+) -> AdaptiveRetryStopReason:
+    if (
+        outcome.repair_requested
+        and outcome.repair_plan is not None
+        and outcome.repair_plan.is_empty
+    ):
+        return AdaptiveRetryStopReason.NO_REPAIRABLE_SPANS
+    if selected_risk < risk_threshold:
+        return AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD
+    return AdaptiveRetryStopReason.RETRY_BUDGET_EXHAUSTED
+
+
+def _repeat_span_repair_artifact(
+    outcome: _AdaptiveTokenGeneration,
+    attempt_artifacts: tuple[GenerationAttemptArtifact, ...],
+) -> RepeatSpanRepairArtifact | None:
+    repair_plan = outcome.repair_plan
+    if repair_plan is None or repair_plan.is_empty:
+        return None
+    if len(attempt_artifacts) != 2:
+        raise ValueError("a non-empty repeat repair plan requires exactly two attempts")
+    repair_attempt = attempt_artifacts[1]
+    return RepeatSpanRepairArtifact(
+        minimum_run_frames=cast(int, outcome.repair_minimum_run_frames),
+        sampling_steps=repair_attempt.timings.denoiser_calls,
+        seed=repair_attempt.seed,
+        spans=tuple(
+            RepeatSpanEvidence(
+                batch_index=span.batch_index,
+                start_frame=span.start_frame,
+                stop_frame=span.stop_frame,
+            )
+            for span in repair_plan.spans
+        ),
+        remasked_frame_count=int(repair_plan.remasked_frame_counts.sum().item()),
+        remasked_token_count=int(repair_plan.remasked_token_counts.sum().item()),
+    )
 
 
 def _generation_timings(

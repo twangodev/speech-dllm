@@ -1,3 +1,4 @@
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from time import perf_counter
@@ -23,9 +24,13 @@ from speech_dllm.domain.token_generation_stages import (
     GeneratedSpeechTokenLattice,
 )
 from speech_dllm.evaluation import AdaptiveRetryStopReason
-from speech_dllm.experiments import load_recipe
+from speech_dllm.experiments import AdaptiveRepairRecipe, load_recipe
 from speech_dllm.generation import SpeechGenerationResult, SpeechTokenGenerationResult
-from speech_dllm.sampling import adaptive_policy_from_recipe
+from speech_dllm.sampling import (
+    IterativeMaskedSampler,
+    adaptive_policy_from_recipe,
+    repair_sampler_from_recipe,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
@@ -135,6 +140,93 @@ def test_adaptive_inference_reuses_conditioning_selects_retry_and_charges_both_a
     )
 
 
+def test_targeted_repair_remasks_only_repeated_spans_and_charges_bounded_work(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct_margin005.yaml"
+    )
+    repair_recipe = AdaptiveRepairRecipe(
+        name="repeat_span_remask",
+        minimum_run_frames=3,
+        sampling_steps=4,
+        schedule="linear",
+    )
+    adaptive_recipe = resolved.recipe.sampling.adaptive
+    assert adaptive_recipe is not None
+    sampling_recipe = resolved.recipe.sampling.model_copy(
+        update={"adaptive": adaptive_recipe.model_copy(update={"repair": repair_recipe})}
+    )
+    resolved = replace(
+        resolved,
+        recipe=resolved.recipe.model_copy(update={"sampling": sampling_recipe}),
+        canonical_json="targeted-repair-test",
+        digest="targeted-repair-test",
+    )
+    frontend = _FixtureFrontend()
+    generator = _FixtureSpeechGenerator()
+    policy = adaptive_policy_from_recipe(resolved.recipe.sampling.adaptive)
+    assert policy is not None
+    repair_sampler = repair_sampler_from_recipe(
+        IterativeMaskedSampler(maximum_steps=resolved.recipe.sampling.steps),
+        repair_recipe,
+    )
+    assert repair_sampler is not None
+    session = CosyVoice3InferenceSession(
+        resolved_recipe=resolved,
+        device=torch.device("cpu"),
+        inference_frontend=cast(Any, frontend),
+        speech_generator=cast(Any, generator),
+        checkpoint_digest="checkpoint",
+        checkpoint_step=100_000,
+        adaptive_policy=cast(Any, policy),
+        repair_sampler=cast(Any, repair_sampler),
+    )
+    prompt_path = tmp_path / "prompt.wav"
+    prompt_path.write_bytes(b"prompt")
+    output_path = tmp_path / "sample.wav"
+    monkeypatch.setattr(
+        "speech_dllm.backends.cosyvoice3.inference_runner._load_audio",
+        lambda _: (torch.zeros(160), 16_000),
+    )
+    monkeypatch.setattr(
+        "speech_dllm.backends.cosyvoice3.inference_runner._write_audio",
+        lambda path, _: path.write_bytes(b"waveform"),
+    )
+
+    result = session.sample(
+        prompt_audio_path=prompt_path,
+        prompt_text="short prompt",
+        target_text="a somewhat longer target sentence",
+        output_audio_path=output_path,
+        seed=1986,
+    )
+
+    assert frontend.prepare_count == 1
+    assert generator.seeds == [1986]
+    assert generator.repair_seeds == [1_001_989]
+    assert generator.repair_positions is not None
+    assert generator.repair_positions.values.squeeze(-1).tolist() == [[True, True, True, False]]
+    assert generator.render_count == 1
+    assert generator.render_seed == 1_001_989
+    adaptive = result.artifact.adaptive_retry
+    assert adaptive is not None
+    assert adaptive.policy_identity == "adjacent-repeat-targeted-repair-v1"
+    assert adaptive.retry_count == 1
+    assert adaptive.selected_attempt_index == 1
+    assert adaptive.stop_reason is AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD
+    assert adaptive.aggregate_timings.denoiser_calls == 20
+    repair = adaptive.repeat_span_repair
+    assert repair is not None
+    assert repair.minimum_run_frames == 3
+    assert repair.sampling_steps == 4
+    assert repair.seed == 1_001_989
+    assert [(span.start_frame, span.stop_frame) for span in repair.spans] == [(0, 3)]
+    assert repair.remasked_frame_count == 3
+    assert repair.remasked_token_count == 3
+
+
 class _FixtureFrontend:
     def __init__(self) -> None:
         self.prepare_count = 0
@@ -151,6 +243,8 @@ class _FixtureFrontend:
 class _FixtureSpeechGenerator:
     def __init__(self) -> None:
         self.seeds: list[int] = []
+        self.repair_seeds: list[int] = []
+        self.repair_positions: Any | None = None
         self.render_count = 0
         self.render_seed: int | None = None
         self.rendering_seconds = 0.0
@@ -181,6 +275,28 @@ class _FixtureSpeechGenerator:
             generated_tokens=GeneratedSpeechTokenLattice(lattice),
             trace=None,
             denoising_seconds=0.1,
+        )
+
+    def repair_tokens(
+        self,
+        token_generation: SpeechTokenGenerationResult,
+        repair_positions: Any,
+        **kwargs: object,
+    ) -> SpeechTokenGenerationResult:
+        random_generator = kwargs["random_generator"]
+        assert isinstance(random_generator, torch.Generator)
+        self.repair_seeds.append(random_generator.initial_seed())
+        self.repair_positions = repair_positions
+        lattice = token_generation.generated_tokens.lattice
+        repaired_lattice = CleanSpeechTokenLattice(
+            tokens=torch.tensor([1, 2, 3, 2], dtype=torch.int64).reshape(1, 4, 1),
+            valid_positions=lattice.valid_positions,
+            layout=lattice.layout,
+        )
+        return SpeechTokenGenerationResult(
+            generated_tokens=GeneratedSpeechTokenLattice(repaired_lattice),
+            trace=None,
+            denoising_seconds=0.025,
         )
 
     def render_tokens(
