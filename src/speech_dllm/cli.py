@@ -40,6 +40,7 @@ from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parq
 from speech_dllm.evaluation import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REVISION,
+    AdaptiveAttemptControlRunner,
     BlindedListeningTestExport,
     KeyedSpeechBenchmark,
     KeyedSpeechEvaluationSet,
@@ -51,6 +52,8 @@ from speech_dllm.evaluation import (
     SpeechComparisonRunner,
     SpeechEvaluationAcceptancePolicy,
     SpeechEvaluationManifest,
+    SpeechEvaluationSummary,
+    SpeechScoringProvenance,
     WandbSpeechEvaluationObserver,
     WhisperLargeV3Transcriber,
     analyze_adaptive_retry,
@@ -860,6 +863,128 @@ def evaluate_speech(
     if observer is not None:
         observer.finish()
     console.print_json(json.dumps(summary.model_dump(mode="json")))
+
+
+@app.command("score-adaptive-attempt-control")
+def score_adaptive_attempt_control(
+    evaluation_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Completed single-seed adaptive speech evaluation.",
+        ),
+    ],
+    manifest_path: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="Exact speech-evaluation manifest used by the source run.",
+        ),
+    ],
+    output_directory: Annotated[
+        Path | None,
+        typer.Option(help="Resumable control evidence directory; defaults inside the source run."),
+    ] = None,
+    attest_legacy_source_scoring_match: Annotated[
+        bool,
+        typer.Option(
+            "--attest-legacy-source-scoring-match",
+            help=(
+                "Attest that these scorer settings exactly match the legacy source run, "
+                "which did not persist ASR provenance."
+            ),
+        ),
+    ] = False,
+    transcription_batch_size: Annotated[
+        int,
+        typer.Option(min=1, help="Whisper batch size for changed attempt-zero audio."),
+    ] = 8,
+    whisper_fp16: Annotated[
+        bool,
+        typer.Option(
+            "--whisper-fp16/--whisper-fp32",
+            help="Use FP16 or paper-compatible FP32 ASR for changed controls.",
+        ),
+    ] = False,
+    asr_device: Annotated[str, typer.Option(help="PyTorch Whisper device.")] = "cuda",
+    speaker_similarity_device: Annotated[
+        str,
+        typer.Option(help="PyTorch device for source-matched WavLM scoring."),
+    ] = "cuda",
+    whisper_model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local Whisper-large-v3 snapshot."),
+    ] = DEFAULT_WHISPER_MODEL_ROOT,
+    speaker_verification_checkpoint: Annotated[
+        Path,
+        typer.Option(help="Official WavLM-large speaker-verification checkpoint."),
+    ] = DEFAULT_WAVLM_SV_CHECKPOINT,
+    s3prl_wavlm_checkpoint: Annotated[
+        Path,
+        typer.Option(help="Pinned s3prl WavLM architecture checkpoint."),
+    ] = DEFAULT_S3PRL_WAVLM_CHECKPOINT,
+    seed_tts_evaluator_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned official Seed-TTS evaluator checkout."),
+    ] = DEFAULT_SEED_TTS_EVALUATOR_ROOT,
+    s3prl_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned s3prl checkout used to instantiate WavLM."),
+    ] = DEFAULT_S3PRL_ROOT,
+) -> None:
+    """Score an exact attempt-zero control without regenerating source speech."""
+
+    if not attest_legacy_source_scoring_match:
+        raise typer.BadParameter(
+            "explicit attestation is required for a legacy run without ASR provenance",
+            param_hint="attest_legacy_source_scoring_match",
+        )
+
+    import torch
+
+    source_summary_path = evaluation_directory / "summary.json"
+    source_summary = SpeechEvaluationSummary.model_validate_json(
+        source_summary_path.read_text(encoding="utf-8")
+    )
+    similarity_scorer = (
+        SeedTtsWavLmSpeakerSimilarity.load(
+            checkpoint_path=speaker_verification_checkpoint,
+            s3prl_checkpoint_path=s3prl_wavlm_checkpoint,
+            evaluator_source_directory=seed_tts_evaluator_directory,
+            s3prl_source_directory=s3prl_directory,
+            device=speaker_similarity_device,
+        )
+        if source_summary.speaker_similarity_model_digest is not None
+        else None
+    )
+    provenance = SpeechScoringProvenance.declared_legacy_whisper(
+        whisper_model_directory,
+        use_fp16=whisper_fp16,
+        source_match_attested=attest_legacy_source_scoring_match,
+        speaker_similarity_model_digest=(
+            similarity_scorer.model_digest if similarity_scorer is not None else None
+        ),
+    )
+    transcriber = WhisperLargeV3Transcriber(
+        whisper_model_directory,
+        device=asr_device,
+        dtype=torch.float16 if whisper_fp16 else torch.float32,
+    )
+    report = AdaptiveAttemptControlRunner(
+        transcriber,
+        output_directory or evaluation_directory / "attempt-000-control",
+        scoring_provenance=provenance,
+        transcription_batch_size=transcription_batch_size,
+        speaker_similarity_scorer=similarity_scorer,
+    ).run(
+        evaluation_directory,
+        SpeechEvaluationManifest.from_jsonl(manifest_path),
+    )
+    console.print_json(json.dumps(report.summary.model_dump(mode="json")))
 
 
 @app.command("compare-evaluations")

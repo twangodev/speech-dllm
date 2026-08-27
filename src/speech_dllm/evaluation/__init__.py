@@ -1,5 +1,14 @@
 """Evaluation artifacts, metrics, and optional model-backed evaluators."""
 
+from speech_dllm.evaluation.adaptive_attempt_control import (
+    AdaptiveAttemptControlCaseEvidence,
+    AdaptiveAttemptControlReport,
+    AdaptiveAttemptControlRunner,
+    AdaptiveAttemptControlSummary,
+    ControlScoreOrigin,
+    FileEvidence,
+    SpeechScoringProvenance,
+)
 from speech_dllm.evaluation.adaptive_retry import (
     AdaptiveRetryAnalysisReport,
     AdaptiveRetryFoldResult,
@@ -107,6 +116,10 @@ __all__ = [
     "SEED_TTS_EVAL_REPOSITORY",
     "SEED_TTS_EVAL_REVISION",
     "WAVLM_LARGE_SV_CHECKPOINT_SHA256",
+    "AdaptiveAttemptControlCaseEvidence",
+    "AdaptiveAttemptControlReport",
+    "AdaptiveAttemptControlRunner",
+    "AdaptiveAttemptControlSummary",
     "AdaptiveRetryAnalysisReport",
     "AdaptiveRetryArtifact",
     "AdaptiveRetryFoldResult",
@@ -120,8 +133,10 @@ __all__ = [
     "ConfidenceCalibration",
     "ConfidenceCalibrationAccumulator",
     "ConfidenceCalibrationBin",
+    "ControlScoreOrigin",
     "EvaluationCase",
     "EvaluationSuite",
+    "FileEvidence",
     "GenerationArtifact",
     "GenerationAttemptArtifact",
     "GenerationTimings",
@@ -158,6 +173,7 @@ __all__ = [
     "SpeechEvaluationSummary",
     "SpeechEvaluationVerdict",
     "SpeechSampleGenerator",
+    "SpeechScoringProvenance",
     "SpeechTranscriber",
     "WandbSpeechEvaluationObserver",
     "WhisperLargeV3Transcriber",
