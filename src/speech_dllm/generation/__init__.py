@@ -5,7 +5,11 @@ from speech_dllm.generation.adaptive_retry import (
     AdaptiveGenerationAttempt,
     AdaptiveGenerationResult,
 )
-from speech_dllm.generation.generator import SpeechGenerationResult, SpeechGenerator
+from speech_dllm.generation.generator import (
+    SpeechGenerationResult,
+    SpeechGenerator,
+    SpeechTokenGenerationResult,
+)
 
 __all__ = [
     "AdaptiveCandidateGenerator",
@@ -13,4 +17,5 @@ __all__ = [
     "AdaptiveGenerationResult",
     "SpeechGenerationResult",
     "SpeechGenerator",
+    "SpeechTokenGenerationResult",
 ]
