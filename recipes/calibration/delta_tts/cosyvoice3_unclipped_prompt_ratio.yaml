@@ -1,0 +1,23 @@
+extends: cosyvoice3_unclipped.yaml
+
+experiment:
+  name: delta-cosyvoice3-unclipped-prompt-ratio
+  seed: 42
+  description: Unclipped DELTA-style CosyVoice3 with practical target-length estimation
+  tags: [calibration, delta-tts, optimization, unclipped, practical-length]
+
+length:
+  policy: prompt_text_ratio
+  parameters:
+    alphanumeric_weight: 1.0
+    punctuation_weight: 0.5
+    whitespace_weight: 0.25
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: controlled-deviation
+    declared_deviations:
+      - Global gradient clipping is disabled because the paper does not report a clipping policy.
+      - Character weights are explicit framework parameters because the paper does not fully specify them.
+      - Total updates and checkpoint cadence were shortened for checkpoint-curve calibration.

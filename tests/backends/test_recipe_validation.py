@@ -17,6 +17,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/papers/delta_tts/prompt_ratio_length.yaml",
         "recipes/papers/llada_tts/cosyvoice3_controlled.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_stratified_timestep.yaml",
+        "recipes/calibration/delta_tts/cosyvoice3_unclipped_prompt_ratio.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
     ),
 )
