@@ -88,6 +88,46 @@ def test_sampling_step_override_changes_canonical_identity(tmp_path: Path) -> No
         with_sampling_steps(resolved, 0)
 
 
+def test_adaptive_sampling_configuration_is_typed_and_optional() -> None:
+    payload = _base_recipe()
+    sampling = payload["sampling"]
+    assert isinstance(sampling, dict)
+    sampling["adaptive"] = {
+        "risk": {"name": "adjacent_repeat"},
+        "retry": {
+            "name": "risk_threshold",
+            "risk_threshold": 0.25,
+            "maximum_retries": 1,
+            "seed_stride": 1_000_003,
+        },
+        "selection": {"name": "lowest_risk"},
+    }
+
+    recipe = ExperimentRecipe.model_validate(payload)
+
+    assert recipe.sampling.adaptive is not None
+    assert recipe.sampling.adaptive.retry.risk_threshold == 0.25
+    assert recipe.sampling.adaptive.retry.seed_stride == 1_000_003
+
+
+def test_adaptive_sampling_rejects_invalid_threshold_and_retry_budget() -> None:
+    payload = _base_recipe()
+    sampling = payload["sampling"]
+    assert isinstance(sampling, dict)
+    sampling["adaptive"] = {
+        "risk": {"name": "adjacent_repeat"},
+        "retry": {
+            "name": "risk_threshold",
+            "risk_threshold": 1.1,
+            "maximum_retries": 0,
+        },
+        "selection": {"name": "lowest_risk"},
+    }
+
+    with pytest.raises(ValidationError):
+        ExperimentRecipe.model_validate(payload)
+
+
 def test_inheritance_cycle_is_rejected(tmp_path) -> None:
     first = tmp_path / "first.yaml"
     second = tmp_path / "second.yaml"

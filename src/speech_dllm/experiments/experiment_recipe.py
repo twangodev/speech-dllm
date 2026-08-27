@@ -130,6 +130,30 @@ class RevealScheduleRecipe(StrictRecipeModel):
         return self
 
 
+class CandidateRiskRecipe(StrictRecipeModel):
+    name: NonEmptyString
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class RetryPolicyRecipe(StrictRecipeModel):
+    name: NonEmptyString
+    risk_threshold: float = Field(ge=0, le=1, allow_inf_nan=False)
+    maximum_retries: int = Field(default=1, gt=0)
+    seed_stride: int = Field(default=1, gt=0)
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class CandidateSelectionRecipe(StrictRecipeModel):
+    name: NonEmptyString
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class AdaptiveSamplingRecipe(StrictRecipeModel):
+    risk: CandidateRiskRecipe
+    retry: RetryPolicyRecipe
+    selection: CandidateSelectionRecipe
+
+
 class SamplingRecipe(StrictRecipeModel):
     steps: int = Field(gt=0)
     proposal: ProposalRecipe
@@ -137,6 +161,7 @@ class SamplingRecipe(StrictRecipeModel):
     schedule: RevealScheduleRecipe
     transition: NonEmptyString = "monotonic_commitment"
     collect_traces: bool = False
+    adaptive: AdaptiveSamplingRecipe | None = None
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 
 
