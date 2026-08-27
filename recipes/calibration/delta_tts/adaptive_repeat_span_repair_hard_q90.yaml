@@ -1,0 +1,26 @@
+extends: adaptive_retry_10pct_margin005.yaml
+
+experiment:
+  name: delta-cosyvoice3-repeat-span-repair-hard-q90
+  seed: 42
+  description: Four-step repair of high-risk repeated token spans on ZTTS Hard English
+  tags: [calibration, delta-tts, targeted-repair, repeat-span, ztts-hard, prospective]
+
+sampling:
+  adaptive:
+    retry:
+      risk_threshold: 0.9166666865348816
+    repair:
+      name: repeat_span_remask
+      minimum_run_frames: 3
+      sampling_steps: 4
+      schedule: linear
+
+extensions:
+  adaptive_retry:
+    status: prospective-repair
+    calibration_dataset: ztts1-hard-en
+    calibration_statistic: attempt-zero-adjacent-repeat-risk-q90
+    calibration_case_count: 64
+    expected_retry_count: 7
+    expected_retry_fraction: 0.109375
