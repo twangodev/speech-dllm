@@ -1,5 +1,6 @@
 from fractions import Fraction
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -23,7 +24,7 @@ from speech_dllm.domain.token_generation_stages import (
 )
 from speech_dllm.evaluation import AdaptiveRetryStopReason
 from speech_dllm.experiments import load_recipe
-from speech_dllm.generation import SpeechGenerationResult
+from speech_dllm.generation import SpeechGenerationResult, SpeechTokenGenerationResult
 from speech_dllm.sampling import adaptive_policy_from_recipe
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -106,6 +107,8 @@ def test_adaptive_inference_reuses_conditioning_selects_retry_and_charges_both_a
 
     assert frontend.prepare_count == 1
     assert generator.seeds == [1986, 1_001_989]
+    assert generator.render_count == 1
+    assert generator.render_seed == 1_001_989
     assert result.artifact.adaptive_retry is not None
     adaptive = result.artifact.adaptive_retry
     assert adaptive.retry_count == 1
@@ -115,13 +118,21 @@ def test_adaptive_inference_reuses_conditioning_selects_retry_and_charges_both_a
     assert result.artifact.metrics["generation_retry_count"] == 1
     assert result.artifact.timings is not None
     assert result.artifact.timings.denoising_seconds == pytest.approx(0.2)
-    assert result.artifact.timings.rendering_seconds == pytest.approx(0.4)
+    assert result.artifact.timings.rendering_seconds == pytest.approx(generator.rendering_seconds)
     assert result.artifact.timings.denoiser_calls == 32
     assert [
         attempt.risk_features["adjacent_repeat_fraction"] for attempt in adaptive.attempts
     ] == pytest.approx([2 / 3, 0])
     assert load_file(str(result.token_path))["tokens"].squeeze().tolist() == [1, 2, 3, 4]
     assert all(attempt.candidate_artifact_path.is_file() for attempt in adaptive.attempts)
+    assert [attempt.candidate_audio_path is not None for attempt in adaptive.attempts] == [
+        False,
+        True,
+    ]
+    assert all(
+        attempt.candidate_token_path is not None and attempt.candidate_token_path.is_file()
+        for attempt in adaptive.attempts
+    )
 
 
 class _FixtureFrontend:
@@ -140,8 +151,11 @@ class _FixtureFrontend:
 class _FixtureSpeechGenerator:
     def __init__(self) -> None:
         self.seeds: list[int] = []
+        self.render_count = 0
+        self.render_seed: int | None = None
+        self.rendering_seconds = 0.0
 
-    def generate(self, **kwargs: object) -> SpeechGenerationResult:
+    def generate_tokens(self, **kwargs: object) -> SpeechTokenGenerationResult:
         random_generator = kwargs["random_generator"]
         assert isinstance(random_generator, torch.Generator)
         seed = random_generator.initial_seed()
@@ -163,12 +177,30 @@ class _FixtureSpeechGenerator:
             valid_positions=torch.ones((1, 4), dtype=torch.bool),
             layout=layout,
         )
-        return SpeechGenerationResult(
+        return SpeechTokenGenerationResult(
             generated_tokens=GeneratedSpeechTokenLattice(lattice),
+            trace=None,
+            denoising_seconds=0.1,
+        )
+
+    def render_tokens(
+        self,
+        token_generation: SpeechTokenGenerationResult,
+        **kwargs: object,
+    ) -> SpeechGenerationResult:
+        rendering_started = perf_counter()
+        self.render_count += 1
+        seed = kwargs["seed"]
+        assert isinstance(seed, int)
+        self.render_seed = seed
+        lattice = token_generation.generated_tokens.lattice
+        self.rendering_seconds = perf_counter() - rendering_started
+        return SpeechGenerationResult(
+            generated_tokens=token_generation.generated_tokens,
             codec_tokens=CodecCompleteSpeechTokenLattice(lattice),
             waveforms=torch.zeros((1, 24_000)),
             waveform_lengths=torch.tensor([24_000]),
-            trace=None,
-            denoising_seconds=0.1,
-            rendering_seconds=0.2,
+            trace=token_generation.trace,
+            denoising_seconds=token_generation.denoising_seconds,
+            rendering_seconds=self.rendering_seconds,
         )

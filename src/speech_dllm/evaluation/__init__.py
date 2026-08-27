@@ -25,6 +25,7 @@ from speech_dllm.evaluation.artifact_export import (
 )
 from speech_dllm.evaluation.artifacts import (
     AdaptiveRetryArtifact,
+    AdaptiveRetryRenderingScope,
     AdaptiveRetryStopReason,
     ArtifactStatus,
     EvaluationCase,
@@ -124,6 +125,7 @@ __all__ = [
     "AdaptiveRetryArtifact",
     "AdaptiveRetryFoldResult",
     "AdaptiveRetryPolicyResult",
+    "AdaptiveRetryRenderingScope",
     "AdaptiveRetrySelection",
     "AdaptiveRetryStopReason",
     "ArtifactEvaluator",

@@ -18,6 +18,8 @@ class WaveformRenderer(Protocol[ConditioningT]):
         self,
         tokens: CodecCompleteSpeechTokenLattice,
         conditioning: ConditioningT,
+        *,
+        seed: int | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Return padded waveforms and their unpadded sample counts."""
 

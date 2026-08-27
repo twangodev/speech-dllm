@@ -63,8 +63,10 @@ class TokenWaveformRenderer:
         self,
         tokens: CodecCompleteSpeechTokenLattice,
         conditioning: object,
+        *,
+        seed: int | None = None,
     ) -> tuple[Tensor, Tensor]:
-        del conditioning
+        del conditioning, seed
         self.render_count += 1
         lattice = tokens.lattice
         return (
@@ -124,7 +126,6 @@ def test_generator_exposes_tokens_before_rendering() -> None:
     token_generation = generator.generate_tokens(
         target_lengths=torch.tensor([4]),
         denoiser_conditioning=object(),
-        completion_conditioning=object(),
         random_generator=torch.Generator().manual_seed(7),
         record_trace=True,
     )
@@ -133,7 +134,12 @@ def test_generator_exposes_tokens_before_rendering() -> None:
     assert token_generation.generated_tokens.lattice.tokens.tolist() == [[[1], [2], [3], [4]]]
     assert renderer.render_count == 0
 
-    result = generator.render_tokens(token_generation, object())
+    result = generator.render_tokens(
+        token_generation,
+        completion_conditioning=object(),
+        render_conditioning=object(),
+        seed=7,
+    )
 
     assert result.waveforms.tolist() == [[1.0, 2.0, 3.0, 4.0]]
     assert renderer.render_count == 1

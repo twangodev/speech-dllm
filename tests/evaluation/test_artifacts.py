@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from speech_dllm.evaluation.artifacts import (
     AdaptiveRetryArtifact,
+    AdaptiveRetryRenderingScope,
     AdaptiveRetryStopReason,
     ArtifactStatus,
     EvaluationCase,
@@ -76,10 +78,41 @@ def test_generation_artifact_round_trips_nested_adaptive_attempt_evidence(
     assert adaptive_payload["attempts"][1]["candidate_token_path"] == "attempts/1.tokens"
     assert adaptive_payload["attempts"][1]["candidate_trace_path"] == "attempts/1.trace"
     assert adaptive_payload["attempts"][1]["risk_features"] == {"adjacent_repeat_fraction": 0.1}
+    assert "rendering_scope" not in adaptive_payload
     restored = GenerationArtifact.read(destination)
     assert restored == artifact
     assert restored.adaptive_retry is not None
     assert restored.adaptive_retry.selected_attempt.attempt_index == 1
+    assert restored.adaptive_retry.rendering_scope is AdaptiveRetryRenderingScope.ALL_ATTEMPTS
+
+
+def test_generation_artifact_round_trips_selected_attempt_only_rendering(
+    tmp_path: Path,
+) -> None:
+    adaptive_retry = AdaptiveRetryArtifact(**_selected_only_retry_values())  # type: ignore[arg-type]
+    artifact = GenerationArtifact(
+        case=EvaluationCase("case-1", "target-1", "prompt-1"),
+        status=ArtifactStatus.SUCCEEDED,
+        recipe_digest="recipe-sha",
+        checkpoint_digest="checkpoint-sha",
+        audio_path=adaptive_retry.selected_attempt.candidate_audio_path,
+        token_path=adaptive_retry.selected_attempt.candidate_token_path,
+        trace_path=adaptive_retry.selected_attempt.candidate_trace_path,
+        timings=adaptive_retry.aggregate_timings,
+        adaptive_retry=adaptive_retry,
+    )
+    destination = tmp_path / "selected-only.artifact.json"
+
+    artifact.write(destination)
+
+    payload = json.loads(destination.read_text(encoding="utf-8"))
+    adaptive_payload = payload["adaptive_retry"]
+    assert adaptive_payload["rendering_scope"] == "selected_attempt"
+    assert adaptive_payload["attempts"][0]["candidate_audio_path"] is None
+    assert adaptive_payload["attempts"][0]["timings"]["rendering_seconds"] == 0
+    assert adaptive_payload["attempts"][0]["timings"]["audio_duration_seconds"] == 0
+    assert adaptive_payload["attempts"][1]["candidate_audio_path"] == "attempts/1.wav"
+    assert GenerationArtifact.read(destination) == artifact
 
 
 @pytest.mark.parametrize(
@@ -123,6 +156,32 @@ def test_adaptive_retry_artifact_validates_aggregate_timings() -> None:
 
     with pytest.raises(ValueError, match="aggregate_timings"):
         AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+
+def test_selected_only_rendering_requires_audio_for_only_the_selected_attempt() -> None:
+    values = _adaptive_retry_values()
+    values["rendering_scope"] = AdaptiveRetryRenderingScope.SELECTED_ATTEMPT
+
+    with pytest.raises(ValueError, match="selected_attempt rendering requires audio"):
+        AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+
+    selected_only_values = _selected_only_retry_values()
+    selected_only_values["rendering_scope"] = AdaptiveRetryRenderingScope.ALL_ATTEMPTS
+    with pytest.raises(ValueError, match="all_attempts rendering requires audio"):
+        AdaptiveRetryArtifact(**selected_only_values)  # type: ignore[arg-type]
+
+
+def test_attempt_audio_path_and_timings_must_agree() -> None:
+    attempt = _adaptive_retry_values()["attempts"]
+    assert isinstance(attempt, tuple)
+    rendered = attempt[0]
+
+    with pytest.raises(ValueError, match="zero rendering time"):
+        replace(rendered, candidate_audio_path=None)
+
+    zero_duration = replace(rendered.timings, audio_duration_seconds=0)
+    with pytest.raises(ValueError, match="positive audio duration"):
+        replace(rendered, timings=zero_duration)
 
 
 def test_adaptive_retry_stop_reason_must_match_final_risk_and_budget() -> None:
@@ -191,3 +250,34 @@ def _adaptive_retry_values() -> dict[str, object]:
         ),
         "shared_overhead_seconds": 0.3,
     }
+
+
+def _selected_only_retry_values() -> dict[str, object]:
+    values = _adaptive_retry_values()
+    attempts = values["attempts"]
+    aggregate_timings = values["aggregate_timings"]
+    assert isinstance(attempts, tuple)
+    assert isinstance(aggregate_timings, GenerationTimings)
+    initial = attempts[0]
+    selected = attempts[1]
+    initial_timings = replace(
+        initial.timings,
+        rendering_seconds=0,
+        audio_duration_seconds=0,
+    )
+    values.update(
+        attempts=(
+            replace(
+                initial,
+                timings=initial_timings,
+                candidate_audio_path=None,
+            ),
+            selected,
+        ),
+        aggregate_timings=replace(
+            aggregate_timings,
+            rendering_seconds=selected.timings.rendering_seconds,
+        ),
+        rendering_scope=AdaptiveRetryRenderingScope.SELECTED_ATTEMPT,
+    )
+    return values

@@ -600,11 +600,20 @@ def _qualify_case(
     attempt_zero = adaptive.attempts[0]
     if attempt_zero.seed != record.seed:
         raise ValueError(f"attempt-zero seed does not match source record: {record.sample_id}")
+    attempt_zero_audio_path = attempt_zero.candidate_audio_path
+    if attempt_zero_audio_path is None:
+        raise ValueError(
+            "exact attempt-zero control is unavailable because attempt zero was not rendered: "
+            f"{record.sample_id}"
+        )
     attempt_zero_artifact = GenerationArtifact.read(attempt_zero.candidate_artifact_path)
     _qualify_attempt_artifact(record, attempt_zero, attempt_zero_artifact)
     selected_attempt = adaptive.selected_attempt
+    selected_candidate_audio_path = selected_attempt.candidate_audio_path
+    if selected_candidate_audio_path is None:
+        raise ValueError(f"selected attempt was not rendered: {record.sample_id}")
     selected_audio = _file_evidence(record.audio_path)
-    selected_candidate_audio = _file_evidence(selected_attempt.candidate_audio_path)
+    selected_candidate_audio = _file_evidence(selected_candidate_audio_path)
     if selected_audio.sha256 != selected_candidate_audio.sha256:
         raise ValueError(f"top-level audio does not match selected candidate: {record.sample_id}")
     return _QualifiedCase(
@@ -618,7 +627,7 @@ def _qualify_case(
         attempt_zero_artifact=attempt_zero_artifact,
         attempt_zero_artifact_evidence=_file_evidence(attempt_zero.candidate_artifact_path),
         selected_audio=selected_audio,
-        attempt_zero_audio=_file_evidence(attempt_zero.candidate_audio_path),
+        attempt_zero_audio=_file_evidence(attempt_zero_audio_path),
     )
 
 

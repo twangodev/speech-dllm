@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ from typer.testing import CliRunner
 from speech_dllm.cli import app
 from speech_dllm.evaluation import (
     AdaptiveRetryArtifact,
+    AdaptiveRetryRenderingScope,
     AdaptiveRetryStopReason,
     ArtifactStatus,
     EvaluationCase,
@@ -159,6 +161,50 @@ def test_attempt_zero_control_rejects_stale_resumed_evidence(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="stale"):
         runner.run(evaluation_directory, manifest)
+
+
+def test_attempt_zero_control_rejects_an_unrendered_initial_attempt(
+    tmp_path: Path,
+) -> None:
+    evaluation_directory, manifest = _adaptive_evaluation(tmp_path)
+    artifact_path = evaluation_directory / "samples" / "case-changed--seed-7.artifact.json"
+    artifact = GenerationArtifact.read(artifact_path)
+    adaptive = artifact.adaptive_retry
+    assert adaptive is not None
+    initial, selected = adaptive.attempts
+    unrendered_initial = replace(
+        initial,
+        candidate_audio_path=None,
+        timings=replace(
+            initial.timings,
+            rendering_seconds=0,
+            audio_duration_seconds=0,
+        ),
+    )
+    aggregate_timings = replace(
+        adaptive.aggregate_timings,
+        rendering_seconds=selected.timings.rendering_seconds,
+    )
+    selected_only = replace(
+        adaptive,
+        attempts=(unrendered_initial, selected),
+        aggregate_timings=aggregate_timings,
+        rendering_scope=AdaptiveRetryRenderingScope.SELECTED_ATTEMPT,
+    )
+    replace(
+        artifact,
+        timings=aggregate_timings,
+        adaptive_retry=selected_only,
+    ).write(artifact_path)
+
+    with pytest.raises(ValueError, match="attempt zero was not rendered"):
+        AdaptiveAttemptControlRunner(
+            RecordingTranscriber(()),
+            tmp_path / "control",
+            scoring_provenance=_provenance(),
+            transcription_batch_size=4,
+            speaker_similarity_scorer=RecordingSpeakerScorer(),
+        ).run(evaluation_directory, manifest)
 
 
 def test_legacy_scoring_provenance_requires_explicit_attestation(tmp_path: Path) -> None:

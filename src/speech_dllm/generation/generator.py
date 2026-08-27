@@ -25,16 +25,13 @@ RenderConditioningT = TypeVar("RenderConditioningT")
 
 @dataclass(frozen=True, slots=True)
 class SpeechTokenGenerationResult:
-    """Completed speech tokens before the independently costly waveform renderer."""
+    """Generated speech-token streams before codec completion and waveform rendering."""
 
     generated_tokens: GeneratedSpeechTokenLattice
-    codec_tokens: CodecCompleteSpeechTokenLattice
     trace: SamplingTrace | None
     denoising_seconds: float
 
     def __post_init__(self) -> None:
-        if self.codec_tokens.lattice.batch_size != self.generated_tokens.lattice.batch_size:
-            raise ValueError("generated and codec-complete tokens need equal batch size")
         if self.denoising_seconds < 0:
             raise ValueError("denoising duration cannot be negative")
 
@@ -96,22 +93,25 @@ class SpeechGenerator(Generic[DenoiserConditioningT, CompletionConditioningT, Re
         token_generation = self.generate_tokens(
             target_lengths=target_lengths,
             denoiser_conditioning=denoiser_conditioning,
-            completion_conditioning=completion_conditioning,
             random_generator=random_generator,
             record_trace=record_trace,
         )
-        return self.render_tokens(token_generation, render_conditioning)
+        return self.render_tokens(
+            token_generation,
+            completion_conditioning=completion_conditioning,
+            render_conditioning=render_conditioning,
+            seed=random_generator.initial_seed() if random_generator is not None else None,
+        )
 
     def generate_tokens(
         self,
         *,
         target_lengths: Tensor,
         denoiser_conditioning: DenoiserConditioningT,
-        completion_conditioning: CompletionConditioningT,
         random_generator: Generator | None = None,
         record_trace: bool = False,
     ) -> SpeechTokenGenerationResult:
-        """Denoise and complete speech tokens without invoking waveform synthesis."""
+        """Denoise generated speech-token streams without completing or rendering them."""
 
         initial_state = _fully_masked_state(target_lengths, self.generated_layout)
 
@@ -128,14 +128,8 @@ class SpeechGenerator(Generic[DenoiserConditioningT, CompletionConditioningT, Re
         denoising_seconds = perf_counter() - denoising_started
 
         generated_tokens = GeneratedSpeechTokenLattice(sampling_result.tokens)
-        codec_tokens = self.lattice_completer.complete_lattice(
-            generated_tokens,
-            completion_conditioning,
-        )
-
         return SpeechTokenGenerationResult(
             generated_tokens=generated_tokens,
-            codec_tokens=codec_tokens,
             trace=sampling_result.trace,
             denoising_seconds=denoising_seconds,
         )
@@ -143,23 +137,31 @@ class SpeechGenerator(Generic[DenoiserConditioningT, CompletionConditioningT, Re
     def render_tokens(
         self,
         token_generation: SpeechTokenGenerationResult,
+        *,
+        completion_conditioning: CompletionConditioningT,
         render_conditioning: RenderConditioningT,
+        seed: int | None = None,
     ) -> SpeechGenerationResult:
-        """Render one already-selected token candidate into its final waveform."""
+        """Complete and render one already-selected token candidate."""
 
-        render_device = token_generation.codec_tokens.lattice.tokens.device
+        codec_tokens = self.lattice_completer.complete_lattice(
+            token_generation.generated_tokens,
+            completion_conditioning,
+        )
+        render_device = codec_tokens.lattice.tokens.device
         _synchronize(render_device)
         rendering_started = perf_counter()
         waveforms, waveform_lengths = self.waveform_renderer.render(
-            token_generation.codec_tokens,
+            codec_tokens,
             render_conditioning,
+            seed=seed,
         )
         _synchronize(waveforms.device)
         rendering_seconds = perf_counter() - rendering_started
 
         return SpeechGenerationResult(
             generated_tokens=token_generation.generated_tokens,
-            codec_tokens=token_generation.codec_tokens,
+            codec_tokens=codec_tokens,
             waveforms=waveforms,
             waveform_lengths=waveform_lengths,
             trace=token_generation.trace,

@@ -26,6 +26,13 @@ class AdaptiveRetryStopReason(str, Enum):
     RETRY_BUDGET_EXHAUSTED = "retry_budget_exhausted"
 
 
+class AdaptiveRetryRenderingScope(str, Enum):
+    """Which adaptive candidates were converted from tokens into audio."""
+
+    ALL_ATTEMPTS = "all_attempts"
+    SELECTED_ATTEMPT = "selected_attempt"
+
+
 @dataclass(frozen=True, slots=True)
 class EvaluationCase:
     case_id: str
@@ -70,7 +77,7 @@ class GenerationAttemptArtifact:
     risk_features: Mapping[str, float]
     timings: GenerationTimings
     candidate_artifact_path: Path
-    candidate_audio_path: Path
+    candidate_audio_path: Path | None = None
     candidate_token_path: Path | None = None
     candidate_trace_path: Path | None = None
 
@@ -84,11 +91,22 @@ class GenerationAttemptArtifact:
             _require_non_empty_string(name, "risk feature name")
             _require_finite_number(value, f"risk feature {name!r}")
         _require_path(self.candidate_artifact_path, "candidate_artifact_path")
-        _require_path(self.candidate_audio_path, "candidate_audio_path")
+        if self.candidate_audio_path is not None:
+            _require_path(self.candidate_audio_path, "candidate_audio_path")
         if self.candidate_token_path is not None:
             _require_path(self.candidate_token_path, "candidate_token_path")
         if self.candidate_trace_path is not None:
             _require_path(self.candidate_trace_path, "candidate_trace_path")
+        self._validate_audio_timings()
+
+    def _validate_audio_timings(self) -> None:
+        if self.candidate_audio_path is None:
+            if self.timings.rendering_seconds != 0:
+                raise ValueError("an unrendered attempt must have zero rendering time")
+            if self.timings.audio_duration_seconds != 0:
+                raise ValueError("an unrendered attempt must have zero audio duration")
+        elif self.timings.audio_duration_seconds <= 0:
+            raise ValueError("a rendered attempt must have positive audio duration")
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +126,7 @@ class AdaptiveRetryArtifact:
     stop_reason: AdaptiveRetryStopReason
     attempts: tuple[GenerationAttemptArtifact, ...]
     aggregate_timings: GenerationTimings
+    rendering_scope: AdaptiveRetryRenderingScope = AdaptiveRetryRenderingScope.ALL_ATTEMPTS
     shared_overhead_seconds: float = 0.0
 
     def __post_init__(self) -> None:
@@ -117,6 +136,7 @@ class AdaptiveRetryArtifact:
         _require_non_negative_integer(self.retry_count, "retry_count")
         _require_non_negative_integer(self.selected_attempt_index, "selected_attempt_index")
         _require_stop_reason(self.stop_reason)
+        _require_rendering_scope(self.rendering_scope)
         _require_attempt_tuple(self.attempts)
         _require_non_negative_number(self.shared_overhead_seconds, "shared_overhead_seconds")
         expected_indices = tuple(range(len(self.attempts)))
@@ -146,11 +166,29 @@ class AdaptiveRetryArtifact:
                 raise ValueError("retry budget is not exhausted")
             if selected_risk < self.risk_threshold:
                 raise ValueError("budget-exhausted stop reason contradicts the selected risk")
+        self._validate_rendering_scope()
         self._validate_aggregate_timings()
 
     @property
     def selected_attempt(self) -> GenerationAttemptArtifact:
         return self.attempts[self.selected_attempt_index]
+
+    def _validate_rendering_scope(self) -> None:
+        rendered_indices = tuple(
+            attempt.attempt_index
+            for attempt in self.attempts
+            if attempt.candidate_audio_path is not None
+        )
+        expected_indices = (
+            tuple(range(len(self.attempts)))
+            if self.rendering_scope is AdaptiveRetryRenderingScope.ALL_ATTEMPTS
+            else (self.selected_attempt_index,)
+        )
+        if rendered_indices != expected_indices:
+            raise ValueError(
+                f"{self.rendering_scope.value} rendering requires audio for attempts "
+                f"{expected_indices}, received {rendered_indices}"
+            )
 
     def _validate_aggregate_timings(self) -> None:
         expected_values = {
@@ -218,6 +256,10 @@ class GenerationArtifact:
         payload = cast(dict[str, object], serialized)
         if self.adaptive_retry is None:
             payload.pop("adaptive_retry", None)
+        elif self.adaptive_retry.rendering_scope is AdaptiveRetryRenderingScope.ALL_ATTEMPTS:
+            adaptive_payload = payload.get("adaptive_retry")
+            if isinstance(adaptive_payload, dict):
+                adaptive_payload.pop("rendering_scope", None)
         return payload
 
     def write(self, path: str | Path) -> None:
@@ -271,6 +313,11 @@ def _require_non_empty_string(value: object, name: str) -> None:
 def _require_stop_reason(value: object) -> None:
     if not isinstance(value, AdaptiveRetryStopReason):
         raise TypeError("stop_reason must be an AdaptiveRetryStopReason")
+
+
+def _require_rendering_scope(value: object) -> None:
+    if not isinstance(value, AdaptiveRetryRenderingScope):
+        raise TypeError("rendering_scope must be an AdaptiveRetryRenderingScope")
 
 
 def _require_attempt_tuple(value: object) -> None:
