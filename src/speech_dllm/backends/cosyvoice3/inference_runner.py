@@ -353,21 +353,23 @@ class CosyVoice3InferenceSession:
             selected_seed=selected_seed,
         )
         adaptive_generation = outcome.generation
-        selected_generation = self.speech_generator.render_tokens(
-            adaptive_generation.selected_attempt.scored_candidate.candidate,
-            completion_conditioning=prepared.renderer,
-            render_conditioning=prepared.renderer,
-            seed=adaptive_generation.selected_attempt.seed,
-        )
+        rendering_scope = self._adaptive_rendering_scope()
+        rendered_generations = {
+            attempt.attempt_index: self.speech_generator.render_tokens(
+                attempt.scored_candidate.candidate,
+                completion_conditioning=prepared.renderer,
+                render_conditioning=prepared.renderer,
+                seed=attempt.seed,
+            )
+            for attempt in adaptive_generation.attempts
+            if rendering_scope is AdaptiveRetryRenderingScope.ALL_ATTEMPTS
+            or attempt.attempt_index == adaptive_generation.selected_attempt_index
+        }
         generation_finished = perf_counter()
         attempt_artifacts = tuple(
             _materialize_adaptive_attempt(
                 attempt,
-                rendered_generation=(
-                    selected_generation
-                    if attempt.attempt_index == adaptive_generation.selected_attempt_index
-                    else None
-                ),
+                rendered_generation=rendered_generations.get(attempt.attempt_index),
                 paths=_attempt_evidence_paths(attempts_directory, attempt.attempt_index),
                 evaluation_case=evaluation_case,
                 recipe_digest=self.resolved_recipe.digest,
@@ -408,7 +410,7 @@ class CosyVoice3InferenceSession:
             stop_reason=stop_reason,
             attempts=attempt_artifacts,
             aggregate_timings=aggregate_timings,
-            rendering_scope=AdaptiveRetryRenderingScope.SELECTED_ATTEMPT,
+            rendering_scope=rendering_scope,
             repeat_span_repair=repeat_span_repair,
             shared_overhead_seconds=shared_overhead_seconds,
         )
@@ -435,6 +437,12 @@ class CosyVoice3InferenceSession:
         )
         artifact.write(output_paths.artifact)
         return _sample_result(output_paths, artifact, self.checkpoint_step)
+
+    def _adaptive_rendering_scope(self) -> AdaptiveRetryRenderingScope:
+        adaptive_recipe = self.resolved_recipe.recipe.sampling.adaptive
+        if adaptive_recipe is None:
+            raise RuntimeError("adaptive rendering requires an adaptive recipe")
+        return AdaptiveRetryRenderingScope(adaptive_recipe.rendering_scope)
 
     def _generate_adaptive_tokens(
         self,

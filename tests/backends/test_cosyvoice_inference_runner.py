@@ -23,7 +23,7 @@ from speech_dllm.domain.token_generation_stages import (
     CodecCompleteSpeechTokenLattice,
     GeneratedSpeechTokenLattice,
 )
-from speech_dllm.evaluation import AdaptiveRetryStopReason
+from speech_dllm.evaluation import AdaptiveRetryRenderingScope, AdaptiveRetryStopReason
 from speech_dllm.experiments import AdaptiveRepairRecipe, load_recipe
 from speech_dllm.generation import SpeechGenerationResult, SpeechTokenGenerationResult
 from speech_dllm.sampling import (
@@ -156,7 +156,14 @@ def test_targeted_repair_remasks_only_repeated_spans_and_charges_bounded_work(
     adaptive_recipe = resolved.recipe.sampling.adaptive
     assert adaptive_recipe is not None
     sampling_recipe = resolved.recipe.sampling.model_copy(
-        update={"adaptive": adaptive_recipe.model_copy(update={"repair": repair_recipe})}
+        update={
+            "adaptive": adaptive_recipe.model_copy(
+                update={
+                    "repair": repair_recipe,
+                    "rendering_scope": "all_attempts",
+                }
+            )
+        }
     )
     resolved = replace(
         resolved,
@@ -208,11 +215,13 @@ def test_targeted_repair_remasks_only_repeated_spans_and_charges_bounded_work(
     assert generator.repair_seeds == [1_001_989]
     assert generator.repair_positions is not None
     assert generator.repair_positions.values.squeeze(-1).tolist() == [[True, True, True, False]]
-    assert generator.render_count == 1
+    assert generator.render_count == 2
+    assert generator.render_seeds == [1986, 1_001_989]
     assert generator.render_seed == 1_001_989
     adaptive = result.artifact.adaptive_retry
     assert adaptive is not None
     assert adaptive.policy_identity == "adjacent-repeat-targeted-repair-v1"
+    assert adaptive.rendering_scope is AdaptiveRetryRenderingScope.ALL_ATTEMPTS
     assert adaptive.retry_count == 1
     assert adaptive.selected_attempt_index == 1
     assert adaptive.stop_reason is AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD
@@ -246,6 +255,7 @@ class _FixtureSpeechGenerator:
         self.repair_seeds: list[int] = []
         self.repair_positions: Any | None = None
         self.render_count = 0
+        self.render_seeds: list[int] = []
         self.render_seed: int | None = None
         self.rendering_seconds = 0.0
 
@@ -308,6 +318,7 @@ class _FixtureSpeechGenerator:
         self.render_count += 1
         seed = kwargs["seed"]
         assert isinstance(seed, int)
+        self.render_seeds.append(seed)
         self.render_seed = seed
         lattice = token_generation.generated_tokens.lattice
         self.rendering_seconds = perf_counter() - rendering_started

@@ -148,6 +148,7 @@ def test_cosyvoice_targeted_repair_recipe_pins_hard_set_q90_policy() -> None:
     assert adaptive.selection.name == "minimum_risk_improvement"
     assert adaptive.selection.minimum_risk_improvement == 0.005
     assert adaptive.repair == repeat_span_repair_recipe()
+    assert adaptive.rendering_scope == "all_attempts"
 
 
 @pytest.mark.parametrize(

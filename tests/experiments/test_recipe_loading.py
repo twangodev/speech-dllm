@@ -108,6 +108,7 @@ def test_adaptive_sampling_configuration_is_typed_and_optional() -> None:
     assert recipe.sampling.adaptive is not None
     assert recipe.sampling.adaptive.retry.risk_threshold == 0.25
     assert recipe.sampling.adaptive.retry.seed_stride == 1_000_003
+    assert recipe.sampling.adaptive.rendering_scope == "selected_attempt"
 
 
 def test_minimum_risk_improvement_selection_requires_a_positive_typed_margin() -> None:

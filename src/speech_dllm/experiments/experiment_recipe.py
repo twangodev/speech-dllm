@@ -173,6 +173,7 @@ class AdaptiveSamplingRecipe(StrictRecipeModel):
     retry: RetryPolicyRecipe
     selection: CandidateSelectionRecipe
     repair: AdaptiveRepairRecipe | None = None
+    rendering_scope: Literal["selected_attempt", "all_attempts"] = "selected_attempt"
 
     @model_validator(mode="after")
     def targeted_repair_allows_one_bounded_phase(self) -> AdaptiveSamplingRecipe:

@@ -8,6 +8,7 @@ experiment:
 
 sampling:
   adaptive:
+    rendering_scope: all_attempts
     retry:
       risk_threshold: 0.9166666865348816
     repair:
