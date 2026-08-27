@@ -71,6 +71,7 @@ from speech_dllm.runtime import (
     RuntimeDoctor,
     TorchCudaCheck,
 )
+from speech_dllm.training import publish_uniform_checkpoint_average
 
 app = typer.Typer(
     name="speech-dllm",
@@ -424,6 +425,57 @@ def prepare_cosyvoice3_token_cache(
                     else None
                 ),
                 "workspace": str(result.workspace_path.resolve()),
+            }
+        )
+    )
+
+
+@app.command("average-checkpoints")
+def average_checkpoints(
+    checkpoint_directories: Annotated[
+        list[Path],
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Two or more immutable training checkpoints from one trajectory.",
+        ),
+    ],
+    output_root: Annotated[
+        Path,
+        typer.Option(help="New checkpoint-store root for the derived average."),
+    ],
+    name: Annotated[
+        str,
+        typer.Option(help="Immutable checkpoint directory name inside the output root."),
+    ] = "uniform-average",
+    component: Annotated[
+        str,
+        typer.Option(help="Checkpoint component whose tensors are averaged."),
+    ] = "adaptation",
+) -> None:
+    """Publish a provenance-carrying uniform parameter average."""
+
+    result = publish_uniform_checkpoint_average(
+        checkpoint_directories,
+        output_root=output_root,
+        name=name,
+        component_name=component,
+    )
+    console.print_json(
+        json.dumps(
+            {
+                "checkpoint_directory": str(result.checkpoint_directory),
+                "component": result.component_name,
+                "sources": [
+                    {
+                        "checkpoint_directory": str(source.checkpoint_directory),
+                        "payload_sha256": source.payload_sha256,
+                        "global_step": source.global_step,
+                        "weight": source.weight,
+                    }
+                    for source in result.sources
+                ],
             }
         )
     )

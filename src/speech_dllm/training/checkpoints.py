@@ -165,6 +165,27 @@ class TrainingCheckpointStore:
             component.load_state_dict(payload["components"][component_name])
         return dict(payload["training_state"])
 
+    def read_component_state(
+        self,
+        name: str,
+        component_name: str,
+        *,
+        map_location: str | Any = "cpu",
+    ) -> dict[str, Any]:
+        """Read one verified component without constructing its runtime object."""
+
+        checkpoint_path = self.root / name
+        manifest = self.read_manifest(name)
+        if component_name not in manifest.components:
+            raise ValueError(
+                f"checkpoint {name!r} does not declare component {component_name!r}"
+            )
+        payload = self._read_verified_payload(checkpoint_path, manifest, map_location)
+        component_state = payload["components"][component_name]
+        if not isinstance(component_state, Mapping):
+            raise TypeError(f"checkpoint component {component_name!r} is not a state mapping")
+        return dict(component_state)
+
     @staticmethod
     def _read_verified_payload(
         checkpoint_path: Path,

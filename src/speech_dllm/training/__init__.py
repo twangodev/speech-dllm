@@ -1,5 +1,10 @@
 """Single-GPU training orchestration with explicit framework ports."""
 
+from speech_dllm.training.checkpoint_averaging import (
+    CheckpointAverageResult,
+    CheckpointAverageSource,
+    publish_uniform_checkpoint_average,
+)
 from speech_dllm.training.checkpoints import (
     CheckpointManifest,
     RngState,
@@ -35,6 +40,8 @@ from speech_dllm.training.wandb_tracking import (
 
 __all__ = [
     "AccelerateRuntime",
+    "CheckpointAverageResult",
+    "CheckpointAverageSource",
     "CheckpointManifest",
     "CompositeMetricSink",
     "EmptyTrainingDataError",
@@ -57,5 +64,6 @@ __all__ = [
     "WandbUnavailableError",
     "capture_rng_state",
     "initialize_wandb_from_recipe",
+    "publish_uniform_checkpoint_average",
     "restore_rng_state",
 ]
