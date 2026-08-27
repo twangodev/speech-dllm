@@ -1,0 +1,30 @@
+extends: ../../papers/delta_tts/oracle_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-stratified-timestep-calibration
+  seed: 42
+  description: DELTA-style CosyVoice3 adaptation with batch-stratified noise levels
+  tags: [calibration, delta-tts, optimization, stratified-timestep]
+
+diffusion:
+  timestep_distribution: stratified_uniform
+
+optimization:
+  max_steps: 5000
+  parameters:
+    checkpoint_every_steps: 500
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-optimization-calibration
+    job_type: timestep-calibration
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Each batch samples one noise level per equal-width interval with randomized assignment and within-interval jitter.
+      - Stratification preserves uniform per-example marginals while reducing batch-level variance from the inverse-noise loss weight.
+      - Total updates and checkpoint cadence are shortened for checkpoint-curve calibration.

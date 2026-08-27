@@ -7,6 +7,7 @@ from speech_dllm.diffusion import (
     InverseNoiseLevelWeighting,
     MaskedCleanTokenCrossEntropy,
     MaskedTokenReduction,
+    StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
 )
 from speech_dllm.domain import (
@@ -48,6 +49,18 @@ def test_uniform_noise_distribution_respects_bounds_and_seed() -> None:
     second = distribution.sample(32, device="cpu", generator=torch.Generator().manual_seed(3))
 
     assert torch.equal(first, second)
+    assert bool(torch.all((first >= 0.2) & (first < 0.7)))
+
+
+def test_stratified_uniform_distribution_covers_each_interval_once() -> None:
+    distribution = StratifiedUniformNoiseLevelDistribution(minimum=0.2, maximum=0.7)
+    first = distribution.sample(8, device="cpu", generator=torch.Generator().manual_seed(3))
+    second = distribution.sample(8, device="cpu", generator=torch.Generator().manual_seed(3))
+    unit_samples = (first - 0.2) / (0.7 - 0.2)
+    occupied_strata = torch.floor(unit_samples * 8).to(dtype=torch.int64)
+
+    assert torch.equal(first, second)
+    assert torch.equal(occupied_strata.sort().values, torch.arange(8))
     assert bool(torch.all((first >= 0.2) & (first < 0.7)))
 
 

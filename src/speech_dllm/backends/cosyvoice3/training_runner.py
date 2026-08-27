@@ -33,6 +33,7 @@ from speech_dllm.backends.cosyvoice3.token_cache_preparation import (
     cosyvoice3_token_cache_fingerprint,
 )
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
+from speech_dllm.contracts import NoiseLevelDistribution
 from speech_dllm.data import (
     CachedDenoisingDataset,
     CorpusManifest,
@@ -42,6 +43,7 @@ from speech_dllm.data import (
 from speech_dllm.diffusion import (
     AbsorbingMaskCorruption,
     MaskedCleanTokenCrossEntropy,
+    StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
 )
 from speech_dllm.experiments import (
@@ -268,7 +270,9 @@ def run_cosyvoice3_training(
         generator = torch.Generator(device=selected_device).manual_seed(recipe.experiment.seed)
         training_step: MaskedDenoisingTrainingStep[CosyVoice3Conditioning] = (
             MaskedDenoisingTrainingStep(
-                noise_level_distribution=UniformNoiseLevelDistribution(),
+                noise_level_distribution=_noise_level_distribution(
+                    recipe.diffusion.timestep_distribution
+                ),
                 corruption_process=AbsorbingMaskCorruption(),
                 denoiser=loaded.backend.denoiser,
                 objective=MaskedCleanTokenCrossEntropy(),
@@ -384,6 +388,14 @@ def _conditioning_input(
         target_text=target.normalized_text,
         prompt_speech_tokens=prompt_tokens[..., 0],
     )
+
+
+def _noise_level_distribution(name: str) -> NoiseLevelDistribution:
+    if name == "uniform":
+        return UniformNoiseLevelDistribution()
+    if name == "stratified_uniform":
+        return StratifiedUniformNoiseLevelDistribution()
+    raise ValueError(f"unsupported CosyVoice3 timestep distribution: {name!r}")
 
 
 def _seed_everything(seed: int) -> None:

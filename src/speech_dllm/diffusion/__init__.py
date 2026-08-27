@@ -10,7 +10,10 @@ from speech_dllm.diffusion.masked_x0_objective import (
     MaskedCleanTokenCrossEntropy,
     MaskedTokenReduction,
 )
-from speech_dllm.diffusion.timestep_distributions import UniformNoiseLevelDistribution
+from speech_dllm.diffusion.timestep_distributions import (
+    StratifiedUniformNoiseLevelDistribution,
+    UniformNoiseLevelDistribution,
+)
 
 __all__ = [
     "AbsorbingMaskCorruption",
@@ -18,6 +21,7 @@ __all__ = [
     "MaskedCleanTokenCrossEntropy",
     "MaskedTokenReduction",
     "NoiseLevelLossWeighting",
+    "StratifiedUniformNoiseLevelDistribution",
     "UniformLossWeighting",
     "UniformNoiseLevelDistribution",
 ]
