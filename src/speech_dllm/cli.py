@@ -54,6 +54,7 @@ from speech_dllm.evaluation import (
     compare_speech_evaluation_runs,
     export_benchmark_audio,
     export_blinded_listening_test,
+    score_reference_pacing,
 )
 from speech_dllm.experiments.recipe_loading import load_recipe, with_sampling_steps
 from speech_dllm.runtime import (
@@ -290,6 +291,10 @@ def build_keyed_benchmark_manifest(
         str | None,
         typer.Option(help="Language identifier persisted with every evaluation case."),
     ] = None,
+    case_id_prefix: Annotated[
+        str | None,
+        typer.Option(help="Include only keyed cases whose IDs start with this prefix."),
+    ] = None,
     expected_case_count: Annotated[
         int | None,
         typer.Option(min=1, help="Exact case count required before materialization."),
@@ -302,6 +307,7 @@ def build_keyed_benchmark_manifest(
         benchmark=benchmark,
         path_root=path_root,
         language=language,
+        case_id_prefix=case_id_prefix,
         expected_case_count=expected_case_count,
     ).materialize(output)
     console.print_json(
@@ -975,6 +981,36 @@ def export_listening_test_command(
         maximum_cases=maximum_cases,
     )
     console.print_json(json.dumps(export.model_dump(mode="json")))
+
+
+@app.command("score-reference-pacing")
+def score_reference_pacing_command(
+    evaluation_directory: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, readable=True),
+    ],
+    manifest_path: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, readable=True),
+    ],
+    generation_seed: Annotated[
+        int | None,
+        typer.Option(min=0, help="Generation seed; inferred when the run has only one."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Report path; defaults inside the evaluation directory."),
+    ] = None,
+) -> None:
+    """Score prompt-rate preservation and paired target-duration fidelity."""
+
+    report = score_reference_pacing(
+        evaluation_directory,
+        manifest_path,
+        generation_seed=generation_seed,
+        output_path=output,
+    )
+    console.print_json(json.dumps(report.summary.model_dump(mode="json")))
 
 
 def _repository_root() -> Path:

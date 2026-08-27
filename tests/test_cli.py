@@ -120,6 +120,8 @@ def test_build_keyed_benchmark_manifest_command(tmp_path: Path) -> None:
             "ztts1-eval",
             "--language",
             "en",
+            "--case-id-prefix",
+            "uttid_",
             "--expected-case-count",
             "1",
         ],

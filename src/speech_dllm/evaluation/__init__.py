@@ -21,6 +21,12 @@ from speech_dllm.evaluation.keyed_benchmark import (
     KeyedSpeechEvaluationSet,
 )
 from speech_dllm.evaluation.latency import LatencyAccumulator, LatencyMetrics
+from speech_dllm.evaluation.reference_pacing import (
+    ReferencePacingRecord,
+    ReferencePacingReport,
+    ReferencePacingSummary,
+    score_reference_pacing,
+)
 from speech_dllm.evaluation.run_comparison import (
     SpeechEvaluationAcceptanceCheck,
     SpeechEvaluationAcceptancePolicy,
@@ -98,6 +104,9 @@ __all__ = [
     "LengthError",
     "MaskedTokenRecovery",
     "ReferenceAudioSource",
+    "ReferencePacingRecord",
+    "ReferencePacingReport",
+    "ReferencePacingSummary",
     "SeedTtsEvaluationSet",
     "SeedTtsManifestMaterialization",
     "SeedTtsWavLmSpeakerSimilarity",
@@ -123,5 +132,6 @@ __all__ = [
     "export_blinded_listening_test",
     "length_error",
     "masked_token_recovery",
+    "score_reference_pacing",
     "seed_tts_english_word_error_rate",
 ]

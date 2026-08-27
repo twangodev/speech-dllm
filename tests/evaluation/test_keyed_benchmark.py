@@ -70,6 +70,39 @@ def test_keyed_benchmark_supports_ztts_without_target_references(tmp_path: Path)
     assert cases[0].reference_audio_path is None
 
 
+def test_keyed_benchmark_filters_mixed_language_directory_by_case_prefix(
+    tmp_path: Path,
+) -> None:
+    data_directory = tmp_path / "speed"
+    data_directory.mkdir()
+    en_prompt = data_directory / "en.wav"
+    zh_prompt = data_directory / "zh.wav"
+    en_prompt.write_bytes(b"english")
+    zh_prompt.write_bytes(b"chinese")
+    _write_keyed(
+        data_directory / "text",
+        (("en_1", "English target."), ("zh_1", "Chinese target.")),
+    )
+    _write_keyed(
+        data_directory / "prompt_text",
+        (("en_1", "English prompt."), ("zh_1", "Chinese prompt.")),
+    )
+    _write_keyed(
+        data_directory / "prompt_wav.scp",
+        (("en_1", "en.wav"), ("zh_1", "zh.wav")),
+    )
+
+    cases = KeyedSpeechEvaluationSet(
+        data_directory,
+        benchmark=KeyedSpeechBenchmark.CV3_EVAL,
+        language="en",
+        case_id_prefix="en_",
+        expected_case_count=1,
+    ).cases()
+
+    assert [case.case_id for case in cases] == ["en_1"]
+
+
 def test_keyed_benchmark_rejects_mismatched_keys(tmp_path: Path) -> None:
     data_directory = tmp_path / "data"
     data_directory.mkdir()

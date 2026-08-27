@@ -52,11 +52,14 @@ class KeyedSpeechEvaluationSet:
     benchmark: KeyedSpeechBenchmark
     path_root: Path | None = None
     language: str | None = None
+    case_id_prefix: str | None = None
     expected_case_count: int | None = None
 
     def __post_init__(self) -> None:
         if self.language is not None and not self.language.strip():
             raise ValueError("language cannot be blank")
+        if self.case_id_prefix is not None and not self.case_id_prefix:
+            raise ValueError("case_id_prefix cannot be empty")
         if self.expected_case_count is not None and self.expected_case_count <= 0:
             raise ValueError("expected_case_count must be positive")
 
@@ -77,6 +80,15 @@ class KeyedSpeechEvaluationSet:
             prompt_paths=prompt_paths,
             reference_paths=reference_paths,
         )
+        selected_target_texts = {
+            case_id: target_text
+            for case_id, target_text in target_texts.items()
+            if self.case_id_prefix is None or case_id.startswith(self.case_id_prefix)
+        }
+        if not selected_target_texts:
+            raise ValueError(
+                f"keyed benchmark has no cases matching prefix {self.case_id_prefix!r}"
+            )
         cases = tuple(
             SpeechEvaluationCase(
                 case_id=case_id,
@@ -92,7 +104,7 @@ class KeyedSpeechEvaluationSet:
                 ),
                 language=self.language,
             )
-            for case_id, target_text in target_texts.items()
+            for case_id, target_text in selected_target_texts.items()
         )
         if self.expected_case_count is not None and len(cases) != self.expected_case_count:
             raise ValueError(
@@ -143,6 +155,7 @@ class KeyedSpeechEvaluationSet:
         )
         provenance = {
             "benchmark": self.benchmark.value,
+            "case_id_prefix": self.case_id_prefix,
             "case_count": len(cases),
             "dataset_sha256": dataset_digest,
             "language": self.language,
