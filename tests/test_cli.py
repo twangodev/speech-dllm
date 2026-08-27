@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from speech_dllm.cli import app
 from speech_dllm.evaluation import (
     ArtifactStatus,
+    BlindedListeningTestExport,
     EvaluationCase,
     GenerationArtifact,
     SpeechEvaluationAcceptancePolicy,
@@ -392,3 +393,59 @@ def test_compare_evaluations_command_enforces_visible_policy(
     assert isinstance(policy, SpeechEvaluationAcceptancePolicy)
     assert policy.maximum_word_error_rate_regression == 0.0025
     assert policy.maximum_median_duration_ratio == 1.05
+
+
+def test_export_listening_test_command_forwards_blinding_configuration(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    baseline = tmp_path / "baseline"
+    candidate.mkdir()
+    baseline.mkdir()
+    output = tmp_path / "listening"
+    observed: dict[str, object] = {}
+
+    def export(*args: object, **kwargs: object) -> BlindedListeningTestExport:
+        observed["args"] = args
+        observed["kwargs"] = kwargs
+        return BlindedListeningTestExport(
+            output_directory=output,
+            tasks_path=output / "tasks.jsonl",
+            answer_key_path=output / "answer-key.jsonl",
+            interface_path=output / "index.html",
+            task_count=10,
+            generation_seed=7,
+            randomization_seed=42,
+        )
+
+    monkeypatch.setattr("speech_dllm.cli.export_blinded_listening_test", export)
+    result = CliRunner().invoke(
+        app,
+        [
+            "export-listening-test",
+            str(candidate),
+            str(baseline),
+            str(output),
+            "--candidate-label",
+            "delta",
+            "--baseline-label",
+            "cosyvoice-ar",
+            "--generation-seed",
+            "7",
+            "--randomization-seed",
+            "42",
+            "--maximum-cases",
+            "10",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed["kwargs"] == {
+        "candidate_label": "delta",
+        "baseline_label": "cosyvoice-ar",
+        "generation_seed": 7,
+        "randomization_seed": 42,
+        "maximum_cases": 10,
+    }
+    assert '"task_count": 10' in result.output

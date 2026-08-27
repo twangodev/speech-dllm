@@ -1,11 +1,19 @@
 """Evaluation artifacts, metrics, and optional model-backed evaluators."""
 
+from speech_dllm.evaluation.artifact_export import (
+    BenchmarkAudioExport,
+    BlindedListeningTestExport,
+    ReferenceAudioSource,
+    export_benchmark_audio,
+    export_blinded_listening_test,
+)
 from speech_dllm.evaluation.artifacts import (
     ArtifactStatus,
     EvaluationCase,
     GenerationArtifact,
     GenerationTimings,
 )
+from speech_dllm.evaluation.evaluation_run import SpeechEvaluationRun
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
 from speech_dllm.evaluation.keyed_benchmark import (
     KeyedBenchmarkManifestMaterialization,
@@ -73,6 +81,8 @@ __all__ = [
     "WAVLM_LARGE_SV_CHECKPOINT_SHA256",
     "ArtifactEvaluator",
     "ArtifactStatus",
+    "BenchmarkAudioExport",
+    "BlindedListeningTestExport",
     "ConfidenceCalibration",
     "ConfidenceCalibrationAccumulator",
     "ConfidenceCalibrationBin",
@@ -87,6 +97,7 @@ __all__ = [
     "LatencyMetrics",
     "LengthError",
     "MaskedTokenRecovery",
+    "ReferenceAudioSource",
     "SeedTtsEvaluationSet",
     "SeedTtsManifestMaterialization",
     "SeedTtsWavLmSpeakerSimilarity",
@@ -99,6 +110,7 @@ __all__ = [
     "SpeechEvaluationManifest",
     "SpeechEvaluationObserver",
     "SpeechEvaluationRecord",
+    "SpeechEvaluationRun",
     "SpeechEvaluationSummary",
     "SpeechEvaluationVerdict",
     "SpeechSampleGenerator",
@@ -107,6 +119,8 @@ __all__ = [
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
     "compare_speech_evaluation_runs",
+    "export_benchmark_audio",
+    "export_blinded_listening_test",
     "length_error",
     "masked_token_recovery",
     "seed_tts_english_word_error_rate",

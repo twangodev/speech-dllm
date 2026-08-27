@@ -40,8 +40,10 @@ from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parq
 from speech_dllm.evaluation import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REVISION,
+    BlindedListeningTestExport,
     KeyedSpeechBenchmark,
     KeyedSpeechEvaluationSet,
+    ReferenceAudioSource,
     SeedTtsEvaluationSet,
     SeedTtsWavLmSpeakerSimilarity,
     SpeechComparisonRunner,
@@ -50,6 +52,8 @@ from speech_dllm.evaluation import (
     WandbSpeechEvaluationObserver,
     WhisperLargeV3Transcriber,
     compare_speech_evaluation_runs,
+    export_benchmark_audio,
+    export_blinded_listening_test,
 )
 from speech_dllm.experiments.recipe_loading import load_recipe, with_sampling_steps
 from speech_dllm.runtime import (
@@ -876,6 +880,101 @@ def compare_evaluations(
     console.print_json(json.dumps(verdict.model_dump(mode="json")))
     if not verdict.passed and not report_only:
         raise typer.Exit(1)
+
+
+@app.command("export-benchmark-audio")
+def export_benchmark_audio_command(
+    evaluation_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Completed speech evaluation directory.",
+        ),
+    ],
+    manifest_path: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="Exact evaluation manifest used by the run.",
+        ),
+    ],
+    output_directory: Annotated[
+        Path,
+        typer.Argument(help="TTSDS2-compatible audio directory to materialize."),
+    ],
+    generation_seed: Annotated[
+        int | None,
+        typer.Option(min=0, help="Generation seed; inferred when the run has only one."),
+    ] = None,
+    reference_source: Annotated[
+        ReferenceAudioSource,
+        typer.Option(help="Real-speech distribution: prompt audio or paired target audio."),
+    ] = ReferenceAudioSource.PROMPT,
+) -> None:
+    """Export synthesized and real WAV directories for upstream prosody scorers."""
+
+    export = export_benchmark_audio(
+        evaluation_directory,
+        manifest_path,
+        output_directory,
+        generation_seed=generation_seed,
+        reference_source=reference_source,
+    )
+    console.print_json(json.dumps(export.model_dump(mode="json")))
+
+
+@app.command("export-listening-test")
+def export_listening_test_command(
+    candidate_directory: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, readable=True),
+    ],
+    baseline_directory: Annotated[
+        Path,
+        typer.Argument(exists=True, file_okay=False, readable=True),
+    ],
+    output_directory: Annotated[
+        Path,
+        typer.Argument(help="Directory for the blinded interface, audio, and answer key."),
+    ],
+    candidate_label: Annotated[
+        str,
+        typer.Option(help="Private candidate identity written only to the answer key."),
+    ],
+    baseline_label: Annotated[
+        str,
+        typer.Option(help="Private baseline identity written only to the answer key."),
+    ],
+    generation_seed: Annotated[
+        int | None,
+        typer.Option(min=0, help="Generation seed; inferred when each run has only one."),
+    ] = None,
+    randomization_seed: Annotated[
+        int,
+        typer.Option(min=0, help="Deterministic task ordering and A/B assignment seed."),
+    ] = 1986,
+    maximum_cases: Annotated[
+        int | None,
+        typer.Option(min=1, help="Optional deterministic subset size for a listening session."),
+    ] = None,
+) -> None:
+    """Create a matched Controlled Voice-style local A/B listening test."""
+
+    export: BlindedListeningTestExport = export_blinded_listening_test(
+        candidate_directory,
+        baseline_directory,
+        output_directory,
+        candidate_label=candidate_label,
+        baseline_label=baseline_label,
+        generation_seed=generation_seed,
+        randomization_seed=randomization_seed,
+        maximum_cases=maximum_cases,
+    )
+    console.print_json(json.dumps(export.model_dump(mode="json")))
 
 
 def _repository_root() -> Path:

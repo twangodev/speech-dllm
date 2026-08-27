@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from speech_dllm.evaluation.artifacts import GenerationArtifact
+from speech_dllm.evaluation.evaluation_run import SpeechEvaluationRun
 from speech_dllm.evaluation.speech_comparison import SpeechEvaluationRecord
 
 
@@ -91,10 +92,12 @@ def compare_speech_evaluation_runs(
 ) -> SpeechEvaluationVerdict:
     """Compare exactly matched case-and-seed records and evaluate explicit gates."""
 
-    candidate_path = Path(candidate_directory).expanduser().resolve()
-    baseline_path = Path(baseline_directory).expanduser().resolve()
-    candidate_records = _load_records(candidate_path)
-    baseline_records = _load_records(baseline_path)
+    candidate_run = SpeechEvaluationRun.load(candidate_directory)
+    baseline_run = SpeechEvaluationRun.load(baseline_directory)
+    candidate_path = candidate_run.directory
+    baseline_path = baseline_run.directory
+    candidate_records = {(record.case_id, record.seed): record for record in candidate_run.records}
+    baseline_records = {(record.case_id, record.seed): record for record in baseline_run.records}
     _require_matched_runs(candidate_records, baseline_records)
 
     ordered_keys = sorted(candidate_records)
@@ -147,22 +150,6 @@ def compare_speech_evaluation_runs(
         checks=checks,
         passed=all(check.passed for check in checks),
     )
-
-
-def _load_records(directory: Path) -> Mapping[tuple[str, int], SpeechEvaluationRecord]:
-    records_directory = directory / "records"
-    if not records_directory.is_dir():
-        raise FileNotFoundError(f"evaluation records directory is missing: {records_directory}")
-    records: dict[tuple[str, int], SpeechEvaluationRecord] = {}
-    for path in sorted(records_directory.glob("*.json")):
-        record = SpeechEvaluationRecord.read(path)
-        key = (record.case_id, record.seed)
-        if key in records:
-            raise ValueError(f"duplicate evaluation record for case and seed: {key}")
-        records[key] = record
-    if not records:
-        raise ValueError(f"evaluation run contains no records: {directory}")
-    return records
 
 
 def _require_matched_runs(
