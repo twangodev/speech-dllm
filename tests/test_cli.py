@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,36 @@ from speech_dllm.evaluation import (
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_manifest_validate_accepts_speech_evaluation_jsonl(tmp_path: Path) -> None:
+    prompt_audio = tmp_path / "prompt.wav"
+    prompt_audio.write_bytes(b"prompt")
+    manifest_path = tmp_path / "evaluation.jsonl"
+    content = (
+        json.dumps(
+            {
+                "case_id": "case-1",
+                "prompt_audio_path": prompt_audio.name,
+                "prompt_text": "Prompt text.",
+                "target_text": "Target text.",
+            },
+            sort_keys=True,
+        )
+        + "\n"
+    )
+    manifest_path.write_text(content, encoding="utf-8")
+
+    result = CliRunner().invoke(app, ["manifest", "validate", str(manifest_path)])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload == {
+        "manifest_type": "speech_evaluation",
+        "records": 1,
+        "sha256": hashlib.sha256(content.encode()).hexdigest(),
+        "path": str(manifest_path.resolve()),
+    }
 
 
 def test_gate_reference_pacing_command_accepts_reference_matched_report(

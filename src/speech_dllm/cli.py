@@ -185,9 +185,23 @@ def resolve_recipe(
 def validate_manifest(
     path: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
 ) -> None:
-    manifest = CorpusManifest.from_parquet(path)
+    suffix = path.suffix.casefold()
+    if suffix == ".parquet":
+        manifest = CorpusManifest.from_parquet(path)
+        record_count = len(manifest)
+        manifest_type = "training_corpus"
+    elif suffix == ".jsonl":
+        manifest = SpeechEvaluationManifest.from_jsonl(path)
+        record_count = len(manifest.cases)
+        manifest_type = "speech_evaluation"
+    else:
+        raise typer.BadParameter(
+            "manifest must be canonical Parquet training data or JSONL evaluation data",
+            param_hint="path",
+        )
     summary = {
-        "records": len(manifest),
+        "manifest_type": manifest_type,
+        "records": record_count,
         "sha256": manifest.digest,
         "path": str(path.resolve()),
     }
