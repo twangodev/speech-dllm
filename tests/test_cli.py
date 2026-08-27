@@ -11,11 +11,45 @@ from speech_dllm.evaluation import (
     BlindedListeningTestExport,
     EvaluationCase,
     GenerationArtifact,
+    ReferencePacingReport,
+    ReferencePacingSummary,
     SpeechEvaluationAcceptancePolicy,
     SpeechEvaluationSummary,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_gate_reference_pacing_command_accepts_reference_matched_report(
+    tmp_path: Path,
+) -> None:
+    report_path = tmp_path / "reference-pacing.json"
+    ReferencePacingReport(
+        records=(),
+        summary=ReferencePacingSummary(
+            evaluation_directory=tmp_path / "evaluation",
+            manifest_digest="manifest",
+            generation_seed=7,
+            sample_count=10,
+            reference_sample_count=10,
+            mean_generated_characters_per_second=9.5,
+            mean_prompt_characters_per_second=9.0,
+            mean_reference_characters_per_second=9.5,
+            prompt_generation_rate_correlation=0.6,
+            prompt_reference_rate_correlation=0.6,
+            reference_generation_rate_correlation=0.9,
+            mean_absolute_relative_duration_error=0.1,
+            mean_generated_to_reference_duration_ratio=1.0,
+            p05_generated_to_reference_duration_ratio=0.8,
+            p50_generated_to_reference_duration_ratio=1.0,
+            p95_generated_to_reference_duration_ratio=1.2,
+        ),
+    ).write(report_path)
+
+    result = CliRunner().invoke(app, ["gate-reference-pacing", str(report_path)])
+
+    assert result.exit_code == 0, result.output
+    assert '"passed": true' in result.output
 
 
 def test_train_command_runs_synthetic_recipe(tmp_path: Path) -> None:

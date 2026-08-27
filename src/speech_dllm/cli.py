@@ -44,6 +44,8 @@ from speech_dllm.evaluation import (
     KeyedSpeechBenchmark,
     KeyedSpeechEvaluationSet,
     ReferenceAudioSource,
+    ReferencePacingAcceptancePolicy,
+    ReferencePacingReport,
     SeedTtsEvaluationSet,
     SeedTtsWavLmSpeakerSimilarity,
     SpeechComparisonRunner,
@@ -51,6 +53,7 @@ from speech_dllm.evaluation import (
     SpeechEvaluationManifest,
     WandbSpeechEvaluationObserver,
     WhisperLargeV3Transcriber,
+    assess_reference_pacing,
     compare_speech_evaluation_runs,
     export_benchmark_audio,
     export_blinded_listening_test,
@@ -1011,6 +1014,60 @@ def score_reference_pacing_command(
         output_path=output,
     )
     console.print_json(json.dumps(report.summary.model_dump(mode="json")))
+
+
+@app.command("gate-reference-pacing")
+def gate_reference_pacing_command(
+    report_path: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, readable=True),
+    ],
+    minimum_p05_duration_ratio: Annotated[
+        float,
+        typer.Option("--min-p05-duration-ratio", min=0.01),
+    ] = 0.50,
+    minimum_median_duration_ratio: Annotated[
+        float,
+        typer.Option("--min-median-duration-ratio", min=0.01),
+    ] = 0.80,
+    maximum_median_duration_ratio: Annotated[
+        float,
+        typer.Option("--max-median-duration-ratio", min=0.01),
+    ] = 1.20,
+    maximum_p95_duration_ratio: Annotated[
+        float,
+        typer.Option("--max-p95-duration-ratio", min=0.01),
+    ] = 1.50,
+    maximum_mean_absolute_relative_duration_error: Annotated[
+        float,
+        typer.Option("--max-mean-relative-duration-error", min=0),
+    ] = 0.30,
+    minimum_reference_rate_correlation: Annotated[
+        float,
+        typer.Option("--min-reference-rate-correlation", min=-1, max=1),
+    ] = 0.50,
+    report_only: Annotated[
+        bool,
+        typer.Option(help="Report failed checks without returning a nonzero exit code."),
+    ] = False,
+) -> None:
+    """Gate both rushed and slow speech against controlled reference audio."""
+
+    report = ReferencePacingReport.read(report_path)
+    policy = ReferencePacingAcceptancePolicy(
+        minimum_p05_duration_ratio=minimum_p05_duration_ratio,
+        minimum_median_duration_ratio=minimum_median_duration_ratio,
+        maximum_median_duration_ratio=maximum_median_duration_ratio,
+        maximum_p95_duration_ratio=maximum_p95_duration_ratio,
+        maximum_mean_absolute_relative_duration_error=(
+            maximum_mean_absolute_relative_duration_error
+        ),
+        minimum_reference_rate_correlation=minimum_reference_rate_correlation,
+    )
+    verdict = assess_reference_pacing(report.summary, policy=policy)
+    console.print_json(json.dumps(verdict.model_dump(mode="json")))
+    if not verdict.passed and not report_only:
+        raise typer.Exit(1)
 
 
 def _repository_root() -> Path:

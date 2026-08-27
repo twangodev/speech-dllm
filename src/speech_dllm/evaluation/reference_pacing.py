@@ -71,6 +71,10 @@ class ReferencePacingReport(BaseModel):
     records: tuple[ReferencePacingRecord, ...]
     summary: ReferencePacingSummary
 
+    @classmethod
+    def read(cls, path: str | Path) -> ReferencePacingReport:
+        return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
+
     def write(self, path: str | Path) -> None:
         write_json_atomically(path, self.model_dump(mode="json"))
 

@@ -27,6 +27,11 @@ from speech_dllm.evaluation.reference_pacing import (
     ReferencePacingSummary,
     score_reference_pacing,
 )
+from speech_dllm.evaluation.reference_pacing_gate import (
+    ReferencePacingAcceptancePolicy,
+    ReferencePacingVerdict,
+    assess_reference_pacing,
+)
 from speech_dllm.evaluation.run_comparison import (
     SpeechEvaluationAcceptanceCheck,
     SpeechEvaluationAcceptancePolicy,
@@ -104,9 +109,11 @@ __all__ = [
     "LengthError",
     "MaskedTokenRecovery",
     "ReferenceAudioSource",
+    "ReferencePacingAcceptancePolicy",
     "ReferencePacingRecord",
     "ReferencePacingReport",
     "ReferencePacingSummary",
+    "ReferencePacingVerdict",
     "SeedTtsEvaluationSet",
     "SeedTtsManifestMaterialization",
     "SeedTtsWavLmSpeakerSimilarity",
@@ -127,6 +134,7 @@ __all__ = [
     "WandbSpeechEvaluationObserver",
     "WhisperLargeV3Transcriber",
     "WordErrorRate",
+    "assess_reference_pacing",
     "compare_speech_evaluation_runs",
     "export_benchmark_audio",
     "export_blinded_listening_test",
