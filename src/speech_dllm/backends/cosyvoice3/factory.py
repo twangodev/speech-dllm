@@ -34,6 +34,7 @@ class DeltaAdaptationPlan:
     lora: LoraAdaptation
     local_convolution_kernel_size: int = 31
     local_convolution_dropout: float = 0.1
+    local_convolution_initialize_as_identity: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +293,7 @@ def _apply_delta_adaptation(
         hidden_size=hidden_size,
         kernel_size=adaptation.local_convolution_kernel_size,
         dropout=adaptation.local_convolution_dropout,
+        initialize_as_identity=adaptation.local_convolution_initialize_as_identity,
     )
     return adapted_qwen_causal_lm
 

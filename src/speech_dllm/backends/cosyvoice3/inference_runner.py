@@ -116,6 +116,9 @@ class CosyVoice3InferenceSession:
                 ),
                 local_convolution_kernel_size=local_convolution.kernel_size,
                 local_convolution_dropout=local_convolution.dropout,
+                local_convolution_initialize_as_identity=(
+                    local_convolution.initialize_as_identity
+                ),
             ),
             device=selected_device,
             parameter_dtype=(

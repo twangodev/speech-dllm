@@ -1,0 +1,32 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-identity-convolution-calibration
+  seed: 42
+  description: DELTA-style CosyVoice3 adaptation with a function-preserving convolution branch
+  tags: [calibration, delta-tts, initialization, identity-convolution]
+
+model:
+  trainable:
+    local_convolution:
+      initialize_as_identity: true
+
+optimization:
+  max_steps: 5000
+  parameters:
+    checkpoint_every_steps: 500
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-initialization-calibration
+    job_type: initialization-calibration
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Character weights are explicit framework parameters because the paper does not fully specify them.
+      - The local convolution output projection starts at zero so the residual branch is initially an identity function.
+      - Total updates and checkpoint cadence are shortened for checkpoint-curve calibration.

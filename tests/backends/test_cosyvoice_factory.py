@@ -43,6 +43,25 @@ def test_local_convolution_is_attached_after_peft_freezes_existing_parameters() 
     assert all(parameter.requires_grad for parameter in wrapped.local_convolution.parameters())
 
 
+def test_adaptation_plan_can_preserve_the_pretrained_backbone_at_initialization() -> None:
+    layers = nn.ModuleList([nn.Identity()])
+    backbone = nn.Module()
+    backbone.layers = layers
+    plan = DeltaAdaptationPlan(
+        lora=cast(LoraAdaptation, FreezeExistingParameters()),
+        local_convolution_kernel_size=3,
+        local_convolution_dropout=0.0,
+        local_convolution_initialize_as_identity=True,
+    )
+
+    _apply_delta_adaptation(backbone, layers, hidden_size=8, adaptation=plan)
+
+    wrapped = layers[0]
+    assert isinstance(wrapped, TransformerLayerWithLocalConvolution)
+    hidden_states = torch.randn(2, 5, 8)
+    assert torch.equal(wrapped(hidden_states), hidden_states)
+
+
 def test_waveform_encoder_preserves_a_batch_axis_for_log_mel_features(
     monkeypatch: Any,
 ) -> None:

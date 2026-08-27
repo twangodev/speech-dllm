@@ -8,7 +8,14 @@ from torch import Tensor, nn
 class LocalConvolutionResidual(nn.Module):
     """Conformer-style depthwise convolution that restores local speech-token bias."""
 
-    def __init__(self, hidden_size: int, kernel_size: int = 31, dropout: float = 0.1) -> None:
+    def __init__(
+        self,
+        hidden_size: int,
+        kernel_size: int = 31,
+        dropout: float = 0.1,
+        *,
+        initialize_as_identity: bool = False,
+    ) -> None:
         super().__init__()
         if kernel_size < 1 or kernel_size % 2 == 0:
             raise ValueError("kernel_size must be a positive odd integer")
@@ -26,6 +33,10 @@ class LocalConvolutionResidual(nn.Module):
         self.activation = nn.SiLU()
         self.output_projection = nn.Conv1d(hidden_size, hidden_size, kernel_size=1)
         self.dropout = nn.Dropout(dropout)
+        if initialize_as_identity:
+            nn.init.zeros_(self.output_projection.weight)
+            if self.output_projection.bias is not None:
+                nn.init.zeros_(self.output_projection.bias)
 
     def forward(self, hidden_states: Tensor) -> Tensor:
         residual = hidden_states
@@ -64,11 +75,17 @@ def attach_local_convolution_adapters(
     hidden_size: int,
     kernel_size: int = 31,
     dropout: float = 0.1,
+    initialize_as_identity: bool = False,
 ) -> None:
     for index, layer in enumerate(layers):
         if isinstance(layer, TransformerLayerWithLocalConvolution):
             raise ValueError(f"transformer layer {index} already has a local convolution adapter")
         layers[index] = TransformerLayerWithLocalConvolution(
             layer,
-            LocalConvolutionResidual(hidden_size, kernel_size, dropout),
+            LocalConvolutionResidual(
+                hidden_size,
+                kernel_size,
+                dropout,
+                initialize_as_identity=initialize_as_identity,
+            ),
         )

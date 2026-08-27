@@ -67,6 +67,7 @@ class LocalConvolutionRecipe(StrictRecipeModel):
     enabled: bool = True
     kernel_size: int = Field(default=31, gt=0)
     dropout: float = Field(default=0.1, ge=0, lt=1, allow_inf_nan=False)
+    initialize_as_identity: bool = False
 
     @field_validator("kernel_size")
     @classmethod
