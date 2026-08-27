@@ -1,0 +1,19 @@
+extends: adaptive_retry_10pct.yaml
+
+experiment:
+  name: delta-cosyvoice3-adaptive-retry-10pct-margin005
+  seed: 42
+  description: Fail-closed CosyVoice3 adaptive retry selection with a 0.005 risk margin
+  tags: [calibration, delta-tts, adaptive-retry, minimum-risk-improvement, prospective]
+
+sampling:
+  adaptive:
+    selection:
+      name: minimum_risk_improvement
+      minimum_risk_improvement: 0.005
+
+extensions:
+  adaptive_retry:
+    status: prospective
+    calibration_budget_fraction: 0.10
+    minimum_risk_improvement: 0.005

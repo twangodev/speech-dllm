@@ -92,6 +92,18 @@ def test_cosyvoice_accepts_minimum_risk_improvement_selection() -> None:
     assert RegisteredBackendRecipeValidator().validate_recipe(recipe) == ()
 
 
+def test_cosyvoice_margin_gated_adaptive_retry_recipe_is_runnable() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct_margin005.yaml"
+    )
+
+    assert RegisteredBackendRecipeValidator().validate_recipe(resolved.recipe) == ()
+    adaptive = resolved.recipe.sampling.adaptive
+    assert adaptive is not None
+    assert adaptive.selection.name == "minimum_risk_improvement"
+    assert adaptive.selection.minimum_risk_improvement == 0.005
+
+
 @pytest.mark.parametrize(
     ("name", "minimum_risk_improvement"),
     (("lowest_risk", 0.05), ("minimum_risk_improvement", None)),
