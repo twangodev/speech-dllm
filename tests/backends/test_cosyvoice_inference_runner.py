@@ -1,10 +1,30 @@
+from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import torch
+from safetensors.torch import load_file
 
-from speech_dllm.backends.cosyvoice3.inference_runner import _target_lengths
+from speech_dllm.backends.cosyvoice3.inference_runner import (
+    CosyVoice3InferenceSession,
+    _target_lengths,
+)
+from speech_dllm.domain import (
+    CleanSpeechTokenLattice,
+    CodebookRole,
+    CodebookSpec,
+    SpeechTokenLayout,
+)
+from speech_dllm.domain.token_generation_stages import (
+    CodecCompleteSpeechTokenLattice,
+    GeneratedSpeechTokenLattice,
+)
+from speech_dllm.evaluation import AdaptiveRetryStopReason
 from speech_dllm.experiments import load_recipe
+from speech_dllm.generation import SpeechGenerationResult
+from speech_dllm.sampling import adaptive_policy_from_recipe
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,3 +62,113 @@ def test_oracle_length_requires_explicit_target_frames() -> None:
         target_text=("target",),
         target_frames=37,
     ).tolist() == [37]
+
+
+def test_adaptive_inference_reuses_conditioning_selects_retry_and_charges_both_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml"
+    )
+    frontend = _FixtureFrontend()
+    generator = _FixtureSpeechGenerator()
+    policy = adaptive_policy_from_recipe(resolved.recipe.sampling.adaptive)
+    assert policy is not None
+    session = CosyVoice3InferenceSession(
+        resolved_recipe=resolved,
+        device=torch.device("cpu"),
+        inference_frontend=cast(Any, frontend),
+        speech_generator=cast(Any, generator),
+        checkpoint_digest="checkpoint",
+        checkpoint_step=100_000,
+        adaptive_policy=cast(Any, policy),
+    )
+    prompt_path = tmp_path / "prompt.wav"
+    prompt_path.write_bytes(b"prompt")
+    output_path = tmp_path / "sample.wav"
+    monkeypatch.setattr(
+        "speech_dllm.backends.cosyvoice3.inference_runner._load_audio",
+        lambda _: (torch.zeros(160), 16_000),
+    )
+    monkeypatch.setattr(
+        "speech_dllm.backends.cosyvoice3.inference_runner._write_audio",
+        lambda path, _: path.write_bytes(b"waveform"),
+    )
+
+    result = session.sample(
+        prompt_audio_path=prompt_path,
+        prompt_text="short prompt",
+        target_text="a somewhat longer target sentence",
+        output_audio_path=output_path,
+        seed=1986,
+    )
+
+    assert frontend.prepare_count == 1
+    assert generator.seeds == [1986, 1_001_989]
+    assert result.artifact.adaptive_retry is not None
+    adaptive = result.artifact.adaptive_retry
+    assert adaptive.retry_count == 1
+    assert adaptive.selected_attempt_index == 1
+    assert adaptive.stop_reason is AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD
+    assert result.artifact.metrics["generation_attempt_count"] == 2
+    assert result.artifact.metrics["generation_retry_count"] == 1
+    assert result.artifact.timings is not None
+    assert result.artifact.timings.denoising_seconds == pytest.approx(0.2)
+    assert result.artifact.timings.rendering_seconds == pytest.approx(0.4)
+    assert result.artifact.timings.denoiser_calls == 32
+    assert [
+        attempt.risk_features["adjacent_repeat_fraction"] for attempt in adaptive.attempts
+    ] == pytest.approx([2 / 3, 0])
+    assert load_file(str(result.token_path))["tokens"].squeeze().tolist() == [1, 2, 3, 4]
+    assert all(attempt.candidate_artifact_path.is_file() for attempt in adaptive.attempts)
+
+
+class _FixtureFrontend:
+    def __init__(self) -> None:
+        self.prepare_count = 0
+
+    def prepare(self, *_: object, **__: object) -> SimpleNamespace:
+        self.prepare_count += 1
+        return SimpleNamespace(
+            denoiser=object(),
+            renderer=object(),
+            prompt_frame_lengths=torch.tensor([25]),
+        )
+
+
+class _FixtureSpeechGenerator:
+    def __init__(self) -> None:
+        self.seeds: list[int] = []
+
+    def generate(self, **kwargs: object) -> SpeechGenerationResult:
+        random_generator = kwargs["random_generator"]
+        assert isinstance(random_generator, torch.Generator)
+        seed = random_generator.initial_seed()
+        self.seeds.append(seed)
+        tokens = [1, 1, 1, 2] if len(self.seeds) == 1 else [1, 2, 3, 4]
+        layout = SpeechTokenLayout(
+            codebooks=(
+                CodebookSpec(
+                    name="semantic",
+                    role=CodebookRole.SEMANTIC,
+                    vocabulary_size=8,
+                    mask_token_id=8,
+                ),
+            ),
+            frame_rate_hz=Fraction(25, 1),
+        )
+        lattice = CleanSpeechTokenLattice(
+            tokens=torch.tensor(tokens, dtype=torch.int64).reshape(1, 4, 1),
+            valid_positions=torch.ones((1, 4), dtype=torch.bool),
+            layout=layout,
+        )
+        return SpeechGenerationResult(
+            generated_tokens=GeneratedSpeechTokenLattice(lattice),
+            codec_tokens=CodecCompleteSpeechTokenLattice(lattice),
+            waveforms=torch.zeros((1, 24_000)),
+            waveform_lengths=torch.tensor([24_000]),
+            trace=None,
+            denoising_seconds=0.1,
+            rendering_seconds=0.2,
+        )

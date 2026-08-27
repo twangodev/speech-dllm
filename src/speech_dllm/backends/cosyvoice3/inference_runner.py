@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -21,6 +22,7 @@ from speech_dllm.backends.cosyvoice3.factory import (
 from speech_dllm.backends.cosyvoice3.inference_frontend import (
     CosyVoice3InferenceFrontend,
     CosyVoice3InferenceInput,
+    CosyVoice3PreparedConditioning,
 )
 from speech_dllm.backends.cosyvoice3.model_snapshot import (
     CosyVoice3ModelSnapshot,
@@ -29,16 +31,32 @@ from speech_dllm.backends.cosyvoice3.model_snapshot import (
 from speech_dllm.backends.cosyvoice3.prompts import DEFAULT_COSYVOICE3_INSTRUCTION
 from speech_dllm.backends.cosyvoice3.source_checkout import CosyVoiceSourceCheckout
 from speech_dllm.evaluation import (
+    AdaptiveRetryArtifact,
+    AdaptiveRetryStopReason,
     ArtifactStatus,
     EvaluationCase,
     GenerationArtifact,
+    GenerationAttemptArtifact,
     GenerationTimings,
 )
 from speech_dllm.experiments import ResolvedRecipe
-from speech_dllm.generation import SpeechGenerationResult, SpeechGenerator
+from speech_dllm.generation import (
+    AdaptiveCandidateGenerator,
+    AdaptiveGenerationAttempt,
+    AdaptiveGenerationResult,
+    SpeechGenerationResult,
+    SpeechGenerator,
+)
 from speech_dllm.length import PromptTextRatioLength, WeightedCharacterCount
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
-from speech_dllm.sampling import sampler_from_recipe
+from speech_dllm.sampling import (
+    AdaptiveSamplingPolicy,
+    RiskThresholdRetryPolicy,
+    SamplingRiskFeatures,
+    adaptive_policy_from_recipe,
+    extract_sampling_risk_features,
+    sampler_from_recipe,
+)
 from speech_dllm.training import TrainingCheckpointStore
 
 COSYVOICE3_SAMPLE_RATE_HZ = 24_000
@@ -55,6 +73,14 @@ class CosyVoice3SampleResult:
 
 
 @dataclass(frozen=True, slots=True)
+class _GenerationEvidencePaths:
+    audio: Path
+    tokens: Path
+    trace: Path
+    artifact: Path
+
+
+@dataclass(frozen=True, slots=True)
 class CosyVoice3InferenceSession:
     """Keep one restored CosyVoice checkpoint resident across many samples."""
 
@@ -68,6 +94,7 @@ class CosyVoice3InferenceSession:
     ]
     checkpoint_digest: str
     checkpoint_step: int | None
+    adaptive_policy: AdaptiveSamplingPolicy[SpeechGenerationResult] | None = None
 
     @classmethod
     def load(
@@ -149,6 +176,10 @@ class CosyVoice3InferenceSession:
             ),
             checkpoint_digest=checkpoint_manifest.payload_sha256,
             checkpoint_step=checkpoint_step,
+            adaptive_policy=cast(
+                AdaptiveSamplingPolicy[SpeechGenerationResult] | None,
+                adaptive_policy_from_recipe(recipe.sampling.adaptive),
+            ),
         )
 
     def sample(
@@ -170,10 +201,14 @@ class CosyVoice3InferenceSession:
         if not prompt_path.is_file():
             raise FileNotFoundError(f"prompt audio is missing: {prompt_path}")
         output_path = Path(output_audio_path).expanduser().resolve()
-        token_path = output_path.with_name(f"{output_path.stem}.tokens.safetensors")
-        trace_path = output_path.with_name(f"{output_path.stem}.trace.safetensors")
-        artifact_path = output_path.with_name(f"{output_path.stem}.artifact.json")
-        _require_new_outputs((output_path, token_path, trace_path, artifact_path))
+        output_paths = _canonical_evidence_paths(output_path)
+        attempts_directory = output_path.with_name(f"{output_path.stem}.attempts")
+        guarded_paths = (
+            (*_all_evidence_paths(output_paths), attempts_directory)
+            if self.adaptive_policy is not None
+            else _all_evidence_paths(output_paths)
+        )
+        _require_new_outputs(guarded_paths)
 
         prompt_waveform, prompt_sample_rate_hz = _load_audio(prompt_path)
         generation_started = perf_counter()
@@ -197,64 +232,385 @@ class CosyVoice3InferenceSession:
         )
         recipe = self.resolved_recipe.recipe
         selected_seed = recipe.experiment.seed if seed is None else seed
-        random_generator = torch.Generator(device=self.device).manual_seed(selected_seed)
-        generation = self.speech_generator.generate(
+        resolved_case_id = output_path.stem if case_id is None else case_id
+        evaluation_case = EvaluationCase(
+            case_id=resolved_case_id,
+            target_utterance_id=target_utterance_id or resolved_case_id,
+            prompt_utterance_id=prompt_utterance_id,
+            text=target_text,
+            language=language,
+        )
+        if self.adaptive_policy is None:
+            return self._sample_once(
+                prepared=prepared,
+                predicted_lengths=predicted_lengths,
+                selected_seed=selected_seed,
+                generation_started=generation_started,
+                output_paths=output_paths,
+                evaluation_case=evaluation_case,
+                requested_length_frames=target_frames,
+            )
+        return self._sample_adaptively(
+            prepared=prepared,
+            predicted_lengths=predicted_lengths,
+            selected_seed=selected_seed,
+            generation_started=generation_started,
+            output_paths=output_paths,
+            attempts_directory=attempts_directory,
+            evaluation_case=evaluation_case,
+            requested_length_frames=target_frames,
+        )
+
+    def _sample_once(
+        self,
+        *,
+        prepared: CosyVoice3PreparedConditioning,
+        predicted_lengths: torch.Tensor,
+        selected_seed: int,
+        generation_started: float,
+        output_paths: _GenerationEvidencePaths,
+        evaluation_case: EvaluationCase,
+        requested_length_frames: int | None,
+    ) -> CosyVoice3SampleResult:
+        generation = self._generate_candidate(prepared, predicted_lengths, selected_seed)
+        timings = _generation_timings(
+            generation,
+            end_to_end_seconds=perf_counter() - generation_started,
+            fallback_denoiser_calls=self.resolved_recipe.recipe.sampling.steps,
+        )
+        artifact = _materialize_generation(
+            output_paths,
+            generation,
+            evaluation_case=evaluation_case,
+            recipe_digest=self.resolved_recipe.digest,
+            checkpoint_digest=self.checkpoint_digest,
+            requested_length_frames=requested_length_frames,
+            predicted_length_frames=int(predicted_lengths[0].item()),
+            timings=timings,
+        )
+        return _sample_result(output_paths, artifact, self.checkpoint_step)
+
+    def _sample_adaptively(
+        self,
+        *,
+        prepared: CosyVoice3PreparedConditioning,
+        predicted_lengths: torch.Tensor,
+        selected_seed: int,
+        generation_started: float,
+        output_paths: _GenerationEvidencePaths,
+        attempts_directory: Path,
+        evaluation_case: EvaluationCase,
+        requested_length_frames: int | None,
+    ) -> CosyVoice3SampleResult:
+        policy = self.adaptive_policy
+        if policy is None:
+            raise RuntimeError("adaptive generation requires an adaptive policy")
+        adaptive_generation = AdaptiveCandidateGenerator(policy).generate(
+            initial_seed=selected_seed,
+            candidate_factory=lambda attempt_seed: self._generate_candidate(
+                prepared,
+                predicted_lengths,
+                attempt_seed,
+            ),
+            feature_extractor=_single_candidate_risk_features,
+        )
+        generation_finished = perf_counter()
+        attempt_artifacts = tuple(
+            _materialize_adaptive_attempt(
+                attempt,
+                paths=_attempt_evidence_paths(attempts_directory, attempt.attempt_index),
+                evaluation_case=evaluation_case,
+                recipe_digest=self.resolved_recipe.digest,
+                checkpoint_digest=self.checkpoint_digest,
+                requested_length_frames=requested_length_frames,
+                predicted_length_frames=int(predicted_lengths[0].item()),
+                fallback_denoiser_calls=self.resolved_recipe.recipe.sampling.steps,
+            )
+            for attempt in adaptive_generation.attempts
+        )
+        selected_attempt = attempt_artifacts[adaptive_generation.selected_attempt_index]
+        written_trace_path = _promote_selected_attempt(
+            selected_attempt,
+            output_paths=output_paths,
+        )
+        aggregate_timings, shared_overhead_seconds = _aggregate_adaptive_timings(
+            adaptive_generation,
+            attempt_artifacts,
+            generation_started=generation_started,
+            generation_finished=generation_finished,
+        )
+        retry_policy = policy.retry_policy
+        if not isinstance(retry_policy, RiskThresholdRetryPolicy):
+            raise TypeError("CosyVoice adaptive generation requires risk-threshold retry")
+        selected_risk = selected_attempt.risk_score
+        stop_reason = (
+            AdaptiveRetryStopReason.RISK_BELOW_THRESHOLD
+            if selected_risk < retry_policy.risk_threshold
+            else AdaptiveRetryStopReason.RETRY_BUDGET_EXHAUSTED
+        )
+        adaptive_retry = AdaptiveRetryArtifact(
+            policy_identity="adjacent-repeat-threshold-v1",
+            risk_threshold=retry_policy.risk_threshold,
+            maximum_retries=retry_policy.maximum_retries,
+            retry_count=adaptive_generation.retry_count,
+            selected_attempt_index=adaptive_generation.selected_attempt_index,
+            stop_reason=stop_reason,
+            attempts=attempt_artifacts,
+            aggregate_timings=aggregate_timings,
+            shared_overhead_seconds=shared_overhead_seconds,
+        )
+        audio_duration_seconds = aggregate_timings.audio_duration_seconds
+        artifact = GenerationArtifact(
+            case=evaluation_case,
+            status=ArtifactStatus.SUCCEEDED,
+            recipe_digest=self.resolved_recipe.digest,
+            checkpoint_digest=self.checkpoint_digest,
+            requested_length_frames=requested_length_frames,
+            predicted_length_frames=int(predicted_lengths[0].item()),
+            token_path=output_paths.tokens,
+            audio_path=output_paths.audio,
+            trace_path=written_trace_path,
+            timings=aggregate_timings,
+            metrics={
+                "token_rtf": aggregate_timings.denoising_seconds / audio_duration_seconds,
+                "end_to_end_rtf": aggregate_timings.end_to_end_seconds
+                / audio_duration_seconds,
+                "generation_attempt_count": float(len(attempt_artifacts)),
+                "generation_retry_count": float(adaptive_generation.retry_count),
+                "selected_attempt_risk": selected_risk,
+            },
+            adaptive_retry=adaptive_retry,
+        )
+        artifact.write(output_paths.artifact)
+        return _sample_result(output_paths, artifact, self.checkpoint_step)
+
+    def _generate_candidate(
+        self,
+        prepared: CosyVoice3PreparedConditioning,
+        predicted_lengths: torch.Tensor,
+        seed: int,
+    ) -> SpeechGenerationResult:
+        random_generator = torch.Generator(device=self.device).manual_seed(seed)
+        return self.speech_generator.generate(
             target_lengths=predicted_lengths,
             denoiser_conditioning=prepared.denoiser,
             completion_conditioning=prepared.renderer,
             render_conditioning=prepared.renderer,
             random_generator=random_generator,
-            record_trace=recipe.sampling.collect_traces,
+            record_trace=self.resolved_recipe.recipe.sampling.collect_traces,
         )
-        end_to_end_seconds = perf_counter() - generation_started
 
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        waveform_length = int(generation.waveform_lengths[0].item())
-        _write_audio(output_path, generation.waveforms[0, :waveform_length])
-        _write_tokens(token_path, generation)
-        written_trace_path = _write_trace(trace_path, generation)
-        audio_duration_seconds = waveform_length / COSYVOICE3_SAMPLE_RATE_HZ
-        denoiser_calls = (
-            len(generation.trace.steps) if generation.trace is not None else recipe.sampling.steps
-        )
-        resolved_case_id = output_path.stem if case_id is None else case_id
-        artifact = GenerationArtifact(
-            case=EvaluationCase(
-                case_id=resolved_case_id,
-                target_utterance_id=target_utterance_id or resolved_case_id,
-                prompt_utterance_id=prompt_utterance_id,
-                text=target_text,
-                language=language,
+
+def _canonical_evidence_paths(output_audio_path: Path) -> _GenerationEvidencePaths:
+    return _GenerationEvidencePaths(
+        audio=output_audio_path,
+        tokens=output_audio_path.with_name(
+            f"{output_audio_path.stem}.tokens.safetensors"
+        ),
+        trace=output_audio_path.with_name(f"{output_audio_path.stem}.trace.safetensors"),
+        artifact=output_audio_path.with_name(f"{output_audio_path.stem}.artifact.json"),
+    )
+
+
+def _attempt_evidence_paths(
+    attempts_directory: Path,
+    attempt_index: int,
+) -> _GenerationEvidencePaths:
+    stem = f"attempt-{attempt_index:03d}"
+    return _GenerationEvidencePaths(
+        audio=attempts_directory / f"{stem}.wav",
+        tokens=attempts_directory / f"{stem}.tokens.safetensors",
+        trace=attempts_directory / f"{stem}.trace.safetensors",
+        artifact=attempts_directory / f"{stem}.artifact.json",
+    )
+
+
+def _all_evidence_paths(paths: _GenerationEvidencePaths) -> tuple[Path, ...]:
+    return (paths.audio, paths.tokens, paths.trace, paths.artifact)
+
+
+def _single_candidate_risk_features(
+    generation: SpeechGenerationResult,
+) -> SamplingRiskFeatures:
+    features = extract_sampling_risk_features(generation.generated_tokens)
+    if len(features) != 1:
+        raise ValueError("CosyVoice sample generation requires exactly one candidate")
+    return features[0]
+
+
+def _generation_timings(
+    generation: SpeechGenerationResult,
+    *,
+    end_to_end_seconds: float,
+    fallback_denoiser_calls: int,
+) -> GenerationTimings:
+    waveform_length = _single_waveform_length(generation)
+    return GenerationTimings(
+        denoising_seconds=generation.denoising_seconds,
+        rendering_seconds=generation.rendering_seconds,
+        end_to_end_seconds=end_to_end_seconds,
+        audio_duration_seconds=waveform_length / COSYVOICE3_SAMPLE_RATE_HZ,
+        denoiser_calls=(
+            len(generation.trace.steps)
+            if generation.trace is not None
+            else fallback_denoiser_calls
+        ),
+    )
+
+
+def _materialize_generation(
+    paths: _GenerationEvidencePaths,
+    generation: SpeechGenerationResult,
+    *,
+    evaluation_case: EvaluationCase,
+    recipe_digest: str,
+    checkpoint_digest: str,
+    requested_length_frames: int | None,
+    predicted_length_frames: int,
+    timings: GenerationTimings,
+) -> GenerationArtifact:
+    paths.audio.parent.mkdir(parents=True, exist_ok=True)
+    waveform_length = _single_waveform_length(generation)
+    _write_audio(paths.audio, generation.waveforms[0, :waveform_length])
+    _write_tokens(paths.tokens, generation)
+    written_trace_path = _write_trace(paths.trace, generation)
+    if timings.audio_duration_seconds <= 0:
+        raise ValueError("generated audio duration must be positive")
+    artifact = GenerationArtifact(
+        case=evaluation_case,
+        status=ArtifactStatus.SUCCEEDED,
+        recipe_digest=recipe_digest,
+        checkpoint_digest=checkpoint_digest,
+        requested_length_frames=requested_length_frames,
+        predicted_length_frames=predicted_length_frames,
+        token_path=paths.tokens,
+        audio_path=paths.audio,
+        trace_path=written_trace_path,
+        timings=timings,
+        metrics={
+            "token_rtf": timings.denoising_seconds / timings.audio_duration_seconds,
+            "end_to_end_rtf": timings.end_to_end_seconds / timings.audio_duration_seconds,
+        },
+    )
+    artifact.write(paths.artifact)
+    return artifact
+
+
+def _materialize_adaptive_attempt(
+    attempt: AdaptiveGenerationAttempt[SpeechGenerationResult],
+    *,
+    paths: _GenerationEvidencePaths,
+    evaluation_case: EvaluationCase,
+    recipe_digest: str,
+    checkpoint_digest: str,
+    requested_length_frames: int | None,
+    predicted_length_frames: int,
+    fallback_denoiser_calls: int,
+) -> GenerationAttemptArtifact:
+    generation = attempt.scored_candidate.candidate
+    timings = _generation_timings(
+        generation,
+        end_to_end_seconds=attempt.elapsed_seconds,
+        fallback_denoiser_calls=fallback_denoiser_calls,
+    )
+    candidate_artifact = _materialize_generation(
+        paths,
+        generation,
+        evaluation_case=evaluation_case,
+        recipe_digest=recipe_digest,
+        checkpoint_digest=checkpoint_digest,
+        requested_length_frames=requested_length_frames,
+        predicted_length_frames=predicted_length_frames,
+        timings=timings,
+    )
+    features = attempt.scored_candidate.features
+    return GenerationAttemptArtifact(
+        attempt_index=attempt.attempt_index,
+        seed=attempt.seed,
+        risk_score=attempt.scored_candidate.risk_score,
+        risk_features={
+            "adjacent_repeat_fraction": features.adjacent_repeat_fraction,
+        },
+        timings=timings,
+        candidate_artifact_path=paths.artifact,
+        candidate_audio_path=paths.audio,
+        candidate_token_path=paths.tokens,
+        candidate_trace_path=candidate_artifact.trace_path,
+    )
+
+
+def _promote_selected_attempt(
+    selected_attempt: GenerationAttemptArtifact,
+    *,
+    output_paths: _GenerationEvidencePaths,
+) -> Path | None:
+    candidate_token_path = selected_attempt.candidate_token_path
+    if candidate_token_path is None:
+        raise ValueError("selected adaptive attempt has no token evidence")
+    output_paths.audio.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(selected_attempt.candidate_audio_path, output_paths.audio)
+    shutil.copy2(candidate_token_path, output_paths.tokens)
+    if selected_attempt.candidate_trace_path is None:
+        return None
+    shutil.copy2(selected_attempt.candidate_trace_path, output_paths.trace)
+    return output_paths.trace
+
+
+def _aggregate_adaptive_timings(
+    adaptive_generation: AdaptiveGenerationResult[SpeechGenerationResult],
+    attempt_artifacts: tuple[GenerationAttemptArtifact, ...],
+    *,
+    generation_started: float,
+    generation_finished: float,
+) -> tuple[GenerationTimings, float]:
+    end_to_end_seconds = generation_finished - generation_started
+    attempted_end_to_end_seconds = sum(
+        attempt.timings.end_to_end_seconds for attempt in attempt_artifacts
+    )
+    shared_overhead_seconds = end_to_end_seconds - attempted_end_to_end_seconds
+    if shared_overhead_seconds < 0:
+        raise RuntimeError("adaptive generation timing intervals overlap")
+    selected_timings = attempt_artifacts[
+        adaptive_generation.selected_attempt_index
+    ].timings
+    return (
+        GenerationTimings(
+            denoising_seconds=sum(
+                attempt.timings.denoising_seconds for attempt in attempt_artifacts
             ),
-            status=ArtifactStatus.SUCCEEDED,
-            recipe_digest=self.resolved_recipe.digest,
-            checkpoint_digest=self.checkpoint_digest,
-            requested_length_frames=target_frames,
-            predicted_length_frames=int(predicted_lengths[0].item()),
-            token_path=token_path,
-            audio_path=output_path,
-            trace_path=written_trace_path,
-            timings=GenerationTimings(
-                denoising_seconds=generation.denoising_seconds,
-                rendering_seconds=generation.rendering_seconds,
-                end_to_end_seconds=end_to_end_seconds,
-                audio_duration_seconds=audio_duration_seconds,
-                denoiser_calls=denoiser_calls,
+            rendering_seconds=sum(
+                attempt.timings.rendering_seconds for attempt in attempt_artifacts
             ),
-            metrics={
-                "token_rtf": generation.denoising_seconds / audio_duration_seconds,
-                "end_to_end_rtf": end_to_end_seconds / audio_duration_seconds,
-            },
-        )
-        artifact.write(artifact_path)
-        return CosyVoice3SampleResult(
-            audio_path=output_path,
-            token_path=token_path,
-            trace_path=written_trace_path,
-            artifact_path=artifact_path,
-            artifact=artifact,
-            checkpoint_step=self.checkpoint_step,
-        )
+            end_to_end_seconds=end_to_end_seconds,
+            audio_duration_seconds=selected_timings.audio_duration_seconds,
+            denoiser_calls=sum(attempt.timings.denoiser_calls for attempt in attempt_artifacts),
+        ),
+        shared_overhead_seconds,
+    )
+
+
+def _single_waveform_length(generation: SpeechGenerationResult) -> int:
+    if generation.waveforms.shape[0] != 1 or generation.waveform_lengths.shape != (1,):
+        raise ValueError("CosyVoice sample generation requires one waveform")
+    waveform_length = int(generation.waveform_lengths[0].item())
+    if waveform_length <= 0:
+        raise ValueError("generated waveform must contain at least one sample")
+    return waveform_length
+
+
+def _sample_result(
+    output_paths: _GenerationEvidencePaths,
+    artifact: GenerationArtifact,
+    checkpoint_step: int | None,
+) -> CosyVoice3SampleResult:
+    return CosyVoice3SampleResult(
+        audio_path=output_paths.audio,
+        token_path=output_paths.tokens,
+        trace_path=artifact.trace_path,
+        artifact_path=output_paths.artifact,
+        artifact=artifact,
+        checkpoint_step=checkpoint_step,
+    )
 
 
 def run_cosyvoice3_sample(
