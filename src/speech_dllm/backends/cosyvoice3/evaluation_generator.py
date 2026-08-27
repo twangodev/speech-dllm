@@ -45,4 +45,5 @@ class CosyVoice3EvaluationGenerator:
             case_id=case.case_id,
             prompt_utterance_id=case.prompt_utterance_id,
             target_utterance_id=case.target_utterance_id,
+            language=case.language,
         ).artifact

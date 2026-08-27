@@ -119,9 +119,7 @@ class CosyVoice3InferenceSession:
             ),
             device=selected_device,
             parameter_dtype=(
-                torch.bfloat16
-                if recipe.optimization.precision == "bf16"
-                else torch.float32
+                torch.bfloat16 if recipe.optimization.precision == "bf16" else torch.float32
             ),
         )
         denoiser_module = cast(nn.Module, loaded.backend.denoiser)
@@ -134,9 +132,7 @@ class CosyVoice3InferenceSession:
         )
         denoiser_module.eval()
         checkpoint_step_value = training_state.get("global_step")
-        checkpoint_step = (
-            int(checkpoint_step_value) if checkpoint_step_value is not None else None
-        )
+        checkpoint_step = int(checkpoint_step_value) if checkpoint_step_value is not None else None
         return cls(
             resolved_recipe=resolved_recipe,
             device=selected_device,
@@ -165,6 +161,7 @@ class CosyVoice3InferenceSession:
         case_id: str | None = None,
         prompt_utterance_id: str | None = None,
         target_utterance_id: str | None = None,
+        language: str | None = None,
     ) -> CosyVoice3SampleResult:
         prompt_path = Path(prompt_audio_path).expanduser().resolve()
         if not prompt_path.is_file():
@@ -224,6 +221,7 @@ class CosyVoice3InferenceSession:
                 target_utterance_id=target_utterance_id or resolved_case_id,
                 prompt_utterance_id=prompt_utterance_id,
                 text=target_text,
+                language=language,
             ),
             status=ArtifactStatus.SUCCEEDED,
             recipe_digest=self.resolved_recipe.digest,

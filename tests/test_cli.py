@@ -92,6 +92,44 @@ def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Pa
     assert '"checkpoint_step": 100000' in result.output
 
 
+def test_build_keyed_benchmark_manifest_command(tmp_path: Path) -> None:
+    data_directory = tmp_path / "data" / "zero_shot" / "en"
+    waveform_directory = data_directory / "waveform"
+    waveform_directory.mkdir(parents=True)
+    (waveform_directory / "prompt.wav").write_bytes(b"prompt")
+    (data_directory / "text").write_text("uttid_1 Target sentence.\n", encoding="utf-8")
+    (data_directory / "prompt_text").write_text(
+        "uttid_1 Prompt sentence.\n",
+        encoding="utf-8",
+    )
+    (data_directory / "prompt_wav.scp").write_text(
+        "uttid_1 waveform/prompt.wav\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "manifests" / "ztts1-en.jsonl"
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "manifest",
+            "build-keyed-benchmark",
+            str(data_directory),
+            str(output),
+            "--benchmark",
+            "ztts1-eval",
+            "--language",
+            "en",
+            "--expected-case-count",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert output.is_file()
+    assert '"benchmark": "ztts1-eval"' in result.output
+    assert '"cases": 1' in result.output
+
+
 def test_evaluate_command_composes_resident_generator_and_seed_sweep(
     monkeypatch: Any,
     tmp_path: Path,

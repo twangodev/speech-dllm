@@ -23,6 +23,7 @@ class SpeechEvaluationCase(BaseModel):
     target_text: NonEmptyText
     prompt_utterance_id: NonEmptyText | None = None
     target_utterance_id: NonEmptyText | None = None
+    language: NonEmptyText | None = None
     reference_audio_path: Path | None = None
     target_frames: int | None = Field(default=None, gt=0)
     instruction: NonEmptyText | None = None
@@ -71,9 +72,7 @@ class SpeechEvaluationManifest:
         )
 
 
-_CASE_ID_CHARACTERS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
-)
+_CASE_ID_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
 
 def _resolve_case_paths(case: SpeechEvaluationCase, parent: Path) -> SpeechEvaluationCase:

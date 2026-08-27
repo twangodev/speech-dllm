@@ -146,6 +146,7 @@ class CosyVoice3AutoregressiveGenerator:
                 target_utterance_id=case.target_utterance_id or case.case_id,
                 prompt_utterance_id=case.prompt_utterance_id,
                 text=case.target_text,
+                language=case.language,
             ),
             status=ArtifactStatus.SUCCEEDED,
             recipe_digest=self.recipe_digest,

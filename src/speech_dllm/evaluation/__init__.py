@@ -7,6 +7,11 @@ from speech_dllm.evaluation.artifacts import (
     GenerationTimings,
 )
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
+from speech_dllm.evaluation.keyed_benchmark import (
+    KeyedBenchmarkManifestMaterialization,
+    KeyedSpeechBenchmark,
+    KeyedSpeechEvaluationSet,
+)
 from speech_dllm.evaluation.latency import LatencyAccumulator, LatencyMetrics
 from speech_dllm.evaluation.run_comparison import (
     SpeechEvaluationAcceptanceCheck,
@@ -75,6 +80,9 @@ __all__ = [
     "EvaluationSuite",
     "GenerationArtifact",
     "GenerationTimings",
+    "KeyedBenchmarkManifestMaterialization",
+    "KeyedSpeechBenchmark",
+    "KeyedSpeechEvaluationSet",
     "LatencyAccumulator",
     "LatencyMetrics",
     "LengthError",

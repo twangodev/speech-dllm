@@ -40,6 +40,8 @@ from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parq
 from speech_dllm.evaluation import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REVISION,
+    KeyedSpeechBenchmark,
+    KeyedSpeechEvaluationSet,
     SeedTtsEvaluationSet,
     SeedTtsWavLmSpeakerSimilarity,
     SpeechComparisonRunner,
@@ -247,6 +249,69 @@ def build_seed_tts_manifest(
                 "prompt_audio_count": result.prompt_audio_count,
                 "reference_audio_count": result.reference_audio_count,
                 "source_revision": source_revision,
+            }
+        )
+    )
+
+
+@manifest_app.command("build-keyed-benchmark")
+def build_keyed_benchmark_manifest(
+    data_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Directory containing text, prompt_text, and prompt_wav.scp.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Argument(help="Immutable speech-evaluation JSONL manifest to create."),
+    ],
+    benchmark: Annotated[
+        KeyedSpeechBenchmark,
+        typer.Option(help="Pinned official benchmark contract and provenance."),
+    ],
+    path_root: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Root for relative SCP audio paths; ancestors are searched when omitted.",
+        ),
+    ] = None,
+    language: Annotated[
+        str | None,
+        typer.Option(help="Language identifier persisted with every evaluation case."),
+    ] = None,
+    expected_case_count: Annotated[
+        int | None,
+        typer.Option(min=1, help="Exact case count required before materialization."),
+    ] = None,
+) -> None:
+    """Materialize the shared CV3-Eval and ZTTS1-Eval keyed data contract."""
+
+    result = KeyedSpeechEvaluationSet(
+        data_directory,
+        benchmark=benchmark,
+        path_root=path_root,
+        language=language,
+        expected_case_count=expected_case_count,
+    ).materialize(output)
+    console.print_json(
+        json.dumps(
+            {
+                "benchmark": benchmark.value,
+                "cases": len(result.manifest.cases),
+                "dataset_sha256": result.dataset_digest,
+                "manifest_sha256": result.manifest.digest,
+                "path": str(result.manifest.source_path),
+                "prompt_audio_count": result.prompt_audio_count,
+                "provenance": str(result.provenance_path),
+                "reference_audio_count": result.reference_audio_count,
+                "source_revision": benchmark.revision,
             }
         )
     )
