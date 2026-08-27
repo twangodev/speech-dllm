@@ -293,13 +293,14 @@ def _evaluate_reconstruction(
     selected = 0
     for problem in dataset:
         initial_lattice = problem.clean_tokens.corrupt(problem.corruptible_positions)
+        unknown_counts = initial_lattice.unknown_positions.flatten(start_dim=1).sum(dim=1)
+        valid_token_counts = problem.clean_tokens.valid_token_positions.count()
         result = sampler.sample(
             model,
             DenoisingState(
                 noisy_tokens=initial_lattice,
-                noise_levels=torch.ones(
-                    problem.clean_tokens.batch_size,
-                    device=dataset.device,
+                noise_levels=(unknown_counts / valid_token_counts.clamp_min(1)).to(
+                    dtype=torch.float32
                 ),
             ),
             problem.conditioning,

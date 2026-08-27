@@ -20,6 +20,60 @@ class TransitionResult:
     committed_positions: TokenPositionMask
 
 
+@dataclass(frozen=True, slots=True)
+class SamplingProgressBasis:
+    """Fixed token counts that define reveal progress and global diffusion time."""
+
+    initial_unknown_counts: Tensor
+    valid_token_counts: Tensor
+
+    def __post_init__(self) -> None:
+        if self.initial_unknown_counts.ndim != 1:
+            raise ValueError("initial_unknown_counts must have shape [batch]")
+        if self.valid_token_counts.shape != self.initial_unknown_counts.shape:
+            raise ValueError("valid_token_counts must have shape [batch]")
+        if self.initial_unknown_counts.device != self.valid_token_counts.device:
+            raise ValueError("sampling progress counts must share a device")
+        if self.initial_unknown_counts.dtype not in (torch.int32, torch.int64):
+            raise TypeError("initial_unknown_counts must use an integer dtype")
+        if self.valid_token_counts.dtype not in (torch.int32, torch.int64):
+            raise TypeError("valid_token_counts must use an integer dtype")
+        if bool(torch.any(self.initial_unknown_counts < 0).item()):
+            raise ValueError("initial_unknown_counts cannot be negative")
+        if bool(torch.any(self.valid_token_counts < self.initial_unknown_counts).item()):
+            raise ValueError("valid_token_counts cannot be smaller than unknown counts")
+
+    @classmethod
+    def from_initial_state(cls, state: DenoisingState) -> SamplingProgressBasis:
+        unknown_counts = state.noisy_tokens.unknown_positions.flatten(start_dim=1).sum(dim=1)
+        valid_counts = state.noisy_tokens.valid_positions.sum(dim=1) * (
+            state.noisy_tokens.layout.codebook_count
+        )
+        basis = cls(
+            initial_unknown_counts=unknown_counts,
+            valid_token_counts=valid_counts,
+        )
+        expected_noise_levels = basis.noise_levels_for(unknown_counts).to(
+            dtype=state.noise_levels.dtype
+        )
+        if not torch.allclose(state.noise_levels, expected_noise_levels):
+            raise ValueError(
+                "initial noise_levels must equal unknown tokens divided by all valid tokens"
+            )
+        return basis
+
+    def noise_levels_for(self, unknown_counts: Tensor) -> Tensor:
+        if unknown_counts.shape != self.valid_token_counts.shape:
+            raise ValueError("unknown_counts must have shape [batch]")
+        if unknown_counts.device != self.valid_token_counts.device:
+            raise ValueError("unknown_counts and sampling progress must share a device")
+        return torch.where(
+            self.valid_token_counts > 0,
+            unknown_counts / self.valid_token_counts.clamp_min(1),
+            torch.zeros_like(unknown_counts, dtype=torch.float32),
+        )
+
+
 class DenoisingTransition(Protocol):
     """Commit proposed tokens according to cumulative reveal progress."""
 
@@ -28,7 +82,7 @@ class DenoisingTransition(Protocol):
         state: DenoisingState,
         proposal: ProposedTokens,
         confidence: Tensor,
-        initial_unknown_counts: Tensor,
+        progress: SamplingProgressBasis,
         revealed_fraction: float,
     ) -> TransitionResult: ...
 
@@ -42,7 +96,7 @@ class HighestConfidenceTokenTransition:
         state: DenoisingState,
         proposal: ProposedTokens,
         confidence: Tensor,
-        initial_unknown_counts: Tensor,
+        progress: SamplingProgressBasis,
         revealed_fraction: float,
     ) -> TransitionResult:
         unknown = state.noisy_tokens.unknown_positions
@@ -50,8 +104,9 @@ class HighestConfidenceTokenTransition:
             raise ValueError("confidence must match unknown positions and their device")
         if proposal.token_ids.shape != unknown.shape:
             raise ValueError("proposal must match unknown positions")
+        initial_unknown_counts = progress.initial_unknown_counts
         if initial_unknown_counts.shape != (unknown.shape[0],):
-            raise ValueError("initial_unknown_counts must contain one count per batch item")
+            raise ValueError("sampling progress must contain one count per batch item")
         if not 0 <= revealed_fraction <= 1:
             raise ValueError("revealed_fraction must lie in [0, 1]")
         if bool(torch.any(~torch.isfinite(confidence[unknown])).item()):
@@ -82,11 +137,9 @@ class HighestConfidenceTokenTransition:
         committed_mask = TokenPositionMask(positions_to_commit)
         next_lattice = state.noisy_tokens.commit(proposal.token_ids, committed_mask)
         remaining_counts = next_lattice.unknown_positions.flatten(start_dim=1).sum(dim=1)
-        next_noise_levels = torch.where(
-            initial_unknown_counts > 0,
-            remaining_counts / initial_unknown_counts.clamp_min(1),
-            torch.zeros_like(remaining_counts, dtype=torch.float32),
-        ).to(dtype=state.noise_levels.dtype)
+        next_noise_levels = progress.noise_levels_for(remaining_counts).to(
+            dtype=state.noise_levels.dtype
+        )
 
         return TransitionResult(
             state=DenoisingState(

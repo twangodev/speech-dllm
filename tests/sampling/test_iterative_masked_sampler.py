@@ -1,5 +1,6 @@
 from fractions import Fraction
 
+import pytest
 import torch
 
 from speech_dllm.domain import (
@@ -23,6 +24,7 @@ class TargetKnowingDenoiser:
     def __init__(self, target: CleanSpeechTokenLattice) -> None:
         self.target = target
         self.unknown_counts: list[int] = []
+        self.noise_levels: list[float] = []
 
     def predict_clean_tokens(
         self,
@@ -30,6 +32,7 @@ class TargetKnowingDenoiser:
         conditioning: object,
     ) -> CleanTokenDistribution:
         self.unknown_counts.append(int(state.noisy_tokens.unknown_positions.sum().item()))
+        self.noise_levels.append(float(state.noise_levels[0].item()))
         logits = torch.full(
             (*self.target.tokens.shape[:2], self.target.layout.codebooks[0].vocabulary_size),
             -100.0,
@@ -134,3 +137,53 @@ def test_sampler_returns_an_already_complete_lattice_without_model_calls() -> No
     assert torch.equal(result.tokens.tokens, target.tokens)
     assert denoiser.unknown_counts == []
     assert result.trace is not None and result.trace.steps == ()
+
+
+def test_partial_remasking_keeps_noise_level_relative_to_the_full_lattice() -> None:
+    layout = SpeechTokenLayout(
+        codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 16, mask_token_id=16),),
+        frame_rate_hz=Fraction(25, 1),
+    )
+    target = CleanSpeechTokenLattice(
+        tokens=torch.arange(10).reshape(1, 10, 1),
+        valid_positions=torch.ones(1, 10, dtype=torch.bool),
+        layout=layout,
+    )
+    repair_positions = torch.zeros_like(target.tokens, dtype=torch.bool)
+    repair_positions[:, 3:7] = True
+    initial_state = DenoisingState(
+        target.corrupt(TokenPositionMask(repair_positions)),
+        torch.tensor([0.4]),
+    )
+    denoiser = TargetKnowingDenoiser(target)
+
+    result = IterativeMaskedSampler[object](maximum_steps=2).sample(
+        denoiser,
+        initial_state,
+        conditioning=None,
+        record_trace=True,
+    )
+
+    assert denoiser.unknown_counts == [4, 2]
+    assert denoiser.noise_levels == pytest.approx([0.4, 0.2])
+    assert result.trace is not None
+    assert [step.noise_levels_after.item() for step in result.trace.steps] == pytest.approx(
+        [0.2, 0.0]
+    )
+
+
+def test_sampler_rejects_noise_level_normalized_only_to_the_remasked_patch() -> None:
+    target, _ = make_fully_masked_state()
+    repair_positions = torch.zeros_like(target.tokens, dtype=torch.bool)
+    repair_positions[:, :2] = True
+    invalid_state = DenoisingState(
+        target.corrupt(TokenPositionMask(repair_positions)),
+        torch.ones(1),
+    )
+
+    with pytest.raises(ValueError, match="unknown tokens divided by all valid tokens"):
+        IterativeMaskedSampler[object](maximum_steps=2).sample(
+            TargetKnowingDenoiser(target),
+            invalid_state,
+            conditioning=None,
+        )

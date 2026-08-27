@@ -18,6 +18,7 @@ from speech_dllm.domain.sampling_trace import (
 from speech_dllm.sampling.denoising_transition import (
     DenoisingTransition,
     HighestConfidenceTokenTransition,
+    SamplingProgressBasis,
 )
 from speech_dllm.sampling.reveal_schedule import LinearRevealSchedule, RevealSchedule
 from speech_dllm.sampling.termination import (
@@ -59,9 +60,7 @@ class IterativeMaskedSampler(Generic[ConditioningT]):
         record_trace: bool = False,
     ) -> SamplingResult:
         state = initial_state
-        initial_unknown_counts = state.noisy_tokens.unknown_positions.flatten(start_dim=1).sum(
-            dim=1
-        )
+        progress = SamplingProgressBasis.from_initial_state(state)
         trace_steps: list[SamplingStepTrace] = []
 
         if state.noisy_tokens.is_complete:
@@ -83,7 +82,7 @@ class IterativeMaskedSampler(Generic[ConditioningT]):
                 state,
                 proposal,
                 confidence,
-                initial_unknown_counts,
+                progress,
                 revealed_fraction,
             )
             state = transition.state

@@ -16,6 +16,7 @@ from speech_dllm.sampling.adaptive import (
 from speech_dllm.sampling.denoising_transition import (
     DenoisingTransition,
     HighestConfidenceTokenTransition,
+    SamplingProgressBasis,
     TransitionResult,
 )
 from speech_dllm.sampling.factory import adaptive_policy_from_recipe, sampler_from_recipe
@@ -68,6 +69,7 @@ __all__ = [
     "RiskScoredCandidate",
     "RiskThresholdRetryPolicy",
     "SampledTokenProbabilityConfidence",
+    "SamplingProgressBasis",
     "SamplingRiskFeatures",
     "SamplingTermination",
     "TimeShiftedRevealSchedule",
