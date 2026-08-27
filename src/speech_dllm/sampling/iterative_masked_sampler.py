@@ -74,7 +74,7 @@ class IterativeMaskedSampler(Generic[ConditioningT]):
             unknown_before = state.noisy_tokens.unknown_positions.flatten(start_dim=1).sum(dim=1)
             prediction = denoiser.predict_clean_tokens(state, conditioning)
             proposal = self.proposal.propose(prediction, state, generator=generator)
-            confidence = self.confidence.score(prediction, proposal)
+            confidence = self.confidence.score(prediction, proposal, state)
             revealed_fraction = self.reveal_schedule.revealed_fraction(
                 completed_steps,
                 self.maximum_steps,

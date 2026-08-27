@@ -1,0 +1,20 @@
+extends: sampling_position_contrastive.yaml
+
+experiment:
+  name: delta-cosyvoice3-sampling-position-contrastive-strong-deferral
+  seed: 42
+  description: Position-contrastive confidence with conservative DELTA token reveal
+  tags: [calibration, delta-tts, sampling, position-contrastive, strong-deferral]
+
+sampling:
+  schedule:
+    name: time_shifted
+    shift: 0.1
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Confidence uses position-token pointwise mutual information to delay shared-token attractors.
+      - The time-shift parameter is reduced from 0.3 to 0.1 to defer more commitments.

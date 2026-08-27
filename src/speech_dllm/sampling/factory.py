@@ -14,6 +14,7 @@ from speech_dllm.sampling.reveal_schedule import (
 )
 from speech_dllm.sampling.token_confidence import (
     NormalizedEntropyConfidence,
+    PositionContrastiveConfidence,
     ProbabilityMarginConfidence,
     SampledTokenProbabilityConfidence,
 )
@@ -43,6 +44,8 @@ def sampler_from_recipe(recipe: SamplingRecipe) -> IterativeMaskedSampler[Any]:
         confidence = ProbabilityMarginConfidence()
     elif recipe.confidence == "normalized_entropy":
         confidence = NormalizedEntropyConfidence()
+    elif recipe.confidence == "position_contrastive":
+        confidence = PositionContrastiveConfidence()
     else:
         raise ValueError(f"unsupported sampling confidence {recipe.confidence!r}")
 

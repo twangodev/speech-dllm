@@ -19,6 +19,7 @@ from speech_dllm.sampling.termination import (
 )
 from speech_dllm.sampling.token_confidence import (
     NormalizedEntropyConfidence,
+    PositionContrastiveConfidence,
     ProbabilityMarginConfidence,
     SampledTokenProbabilityConfidence,
     TokenConfidence,
@@ -40,6 +41,7 @@ __all__ = [
     "LinearRevealSchedule",
     "NormalizedEntropyConfidence",
     "NucleusTokenProposal",
+    "PositionContrastiveConfidence",
     "ProbabilityMarginConfidence",
     "ProposedTokens",
     "RevealSchedule",

@@ -1,0 +1,23 @@
+extends: ../../papers/delta_tts/oracle_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-sampling-position-contrastive
+  seed: 42
+  description: DELTA-style CosyVoice3 sampling resistant to utterance-wide token attractors
+  tags: [calibration, delta-tts, sampling, position-contrastive]
+
+sampling:
+  confidence: position_contrastive
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-sampling-calibration
+    job_type: sampling-calibration
+    checkpoint_artifacts: none
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Confidence uses position-token pointwise mutual information to delay shared-token attractors.

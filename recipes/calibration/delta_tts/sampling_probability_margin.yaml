@@ -1,0 +1,23 @@
+extends: ../../papers/delta_tts/oracle_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-sampling-probability-margin
+  seed: 42
+  description: DELTA-style CosyVoice3 sampling with probability-margin commitment
+  tags: [calibration, delta-tts, sampling, probability-margin]
+
+sampling:
+  confidence: probability_margin
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-sampling-calibration
+    job_type: sampling-calibration
+    checkpoint_artifacts: none
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: controlled-deviation
+    declared_deviations:
+      - Confidence ranks the probability margin instead of the sampled-token probability.

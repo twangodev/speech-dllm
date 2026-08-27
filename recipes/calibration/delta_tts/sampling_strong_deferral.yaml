@@ -1,0 +1,25 @@
+extends: ../../papers/delta_tts/oracle_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-sampling-strong-deferral
+  seed: 42
+  description: DELTA-style CosyVoice3 sampling with a more conservative reveal schedule
+  tags: [calibration, delta-tts, sampling, strong-deferral]
+
+sampling:
+  schedule:
+    name: time_shifted
+    shift: 0.1
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-sampling-calibration
+    job_type: sampling-calibration
+    checkpoint_artifacts: none
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: controlled-deviation
+    declared_deviations:
+      - The time-shift parameter is reduced from 0.3 to 0.1 to defer more commitments.
