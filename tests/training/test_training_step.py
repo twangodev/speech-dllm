@@ -7,7 +7,12 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from speech_dllm.diffusion import AbsorbingMaskCorruption, MaskedCleanTokenCrossEntropy
+from speech_dllm.diffusion import (
+    AbsorbingMaskCorruption,
+    MaskedCleanTokenCrossEntropy,
+    SemanticTransitionLossWeighting,
+    SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
+)
 from speech_dllm.domain import (
     CleanSpeechTokenLattice,
     CleanTokenDistribution,
@@ -172,3 +177,37 @@ def test_masked_training_step_integrates_with_the_real_diffusion_core() -> None:
     )
     assert result.metrics["corruption/independent_token/mean_noise_level"] == 1
     assert result.metrics["corruption/independent_token/mean_selected_tokens"] == 3
+
+
+def test_training_step_exposes_objective_diagnostics() -> None:
+    layout = SpeechTokenLayout(
+        codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 4, 4),),
+        frame_rate_hz=Fraction(25),
+    )
+    clean_tokens = CleanSpeechTokenLattice(
+        tokens=torch.tensor([[[0], [0], [1]], [[2], [2], [3]]]),
+        valid_positions=torch.ones((2, 3), dtype=torch.bool),
+        layout=layout,
+    )
+    problem = DenoisingProblem(
+        clean_tokens=clean_tokens,
+        conditioning=None,
+        corruptible_positions=clean_tokens.valid_token_positions,
+        fixed_positions=TokenPositionMask(torch.zeros((2, 3, 1), dtype=torch.bool)),
+    )
+    step = MaskedDenoisingTrainingStep(
+        noise_level_distribution=MaximumNoiseLevels(),
+        corruption_process=AbsorbingMaskCorruption(),
+        denoiser=UniformTokenDenoiser(),
+        objective=SemanticTransitionWeightedMaskedCleanTokenCrossEntropy(
+            transition_weighting=SemanticTransitionLossWeighting(transition_multiplier=2)
+        ),
+        device="cpu",
+    )
+
+    result = step(problem)
+
+    assert result.metrics["objective/semantic_transition/selected_fraction"] == pytest.approx(1 / 3)
+    assert result.metrics["objective/semantic_transition/mean_cross_entropy"] == pytest.approx(
+        torch.log(torch.tensor(4)).item()
+    )

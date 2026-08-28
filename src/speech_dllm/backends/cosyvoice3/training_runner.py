@@ -32,6 +32,9 @@ from speech_dllm.backends.cosyvoice3.token_cache_preparation import (
     TOKENIZER_FILENAME,
     cosyvoice3_token_cache_fingerprint,
 )
+from speech_dllm.backends.cosyvoice3.training_objective import (
+    cosyvoice3_training_objective,
+)
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
 from speech_dllm.contracts import NoiseLevelDistribution
 from speech_dllm.data import (
@@ -42,7 +45,6 @@ from speech_dllm.data import (
 )
 from speech_dllm.diffusion import (
     AbsorbingMaskCorruption,
-    MaskedCleanTokenCrossEntropy,
     MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
     StratifiedUniformNoiseLevelDistribution,
@@ -324,7 +326,7 @@ def run_cosyvoice3_training(
                 ),
                 corruption_process=_corruption_process(recipe.diffusion.corruption_geometry),
                 denoiser=loaded.backend.denoiser,
-                objective=MaskedCleanTokenCrossEntropy(),
+                objective=cosyvoice3_training_objective(recipe.diffusion),
                 device=selected_device,
                 generator=generator,
             )

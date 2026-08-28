@@ -8,6 +8,9 @@ from speech_dllm.backends.cosyvoice3.token_layout import (
     COSYVOICE3_MASK_TOKEN_ID,
     COSYVOICE3_VOCABULARY_SIZE,
 )
+from speech_dllm.backends.cosyvoice3.training_objective import (
+    cosyvoice3_training_objective,
+)
 from speech_dllm.backends.synthetic.settings import SyntheticExperimentSettings
 from speech_dllm.experiments import ExperimentRecipe, RecipeValidationIssue
 
@@ -160,7 +163,13 @@ class RegisteredBackendRecipeValidator:
                         "CosyVoice3 repeat-span repair does not accept generic parameters",
                     ),
                 )
-        return tuple(self._issue(path, message) for valid, path, message in checks if not valid)
+        issues = [self._issue(path, message) for valid, path, message in checks if not valid]
+        if recipe.diffusion.process == "absorbing_mask":
+            try:
+                cosyvoice3_training_objective(recipe.diffusion)
+            except (TypeError, ValueError) as error:
+                issues.append(self._issue("diffusion.objective", str(error)))
+        return tuple(issues)
 
     def _validate_qwen3_tts_plan(
         self,

@@ -3,13 +3,23 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from speech_dllm.backends.cosyvoice3.training_objective import (
+    cosyvoice3_training_objective,
+)
 from speech_dllm.backends.cosyvoice3.training_runner import (
     _corruption_process,
     _enable_gradient_checkpointing,
 )
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
-from speech_dllm.diffusion import MixedIndependentBoundedSpanMasking
-from speech_dllm.experiments import MixedBoundedSpanCorruptionGeometryRecipe
+from speech_dllm.diffusion import (
+    MixedIndependentBoundedSpanMasking,
+    SemanticTransitionLossWeighting,
+    SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
+)
+from speech_dllm.experiments import (
+    DiffusionRecipe,
+    MixedBoundedSpanCorruptionGeometryRecipe,
+)
 
 
 class CheckpointableModule(nn.Module):
@@ -50,4 +60,20 @@ def test_bounded_span_recipe_builds_the_matching_corruption_process() -> None:
     assert process.masking == MixedIndependentBoundedSpanMasking(
         span_probability=0.25,
         maximum_span_frames=64,
+    )
+
+
+def test_transition_weighted_recipe_builds_the_matching_objective() -> None:
+    recipe = DiffusionRecipe(
+        process="absorbing_mask",
+        timestep_distribution="uniform",
+        objective="semantic_transition_weighted_masked_x0_cross_entropy",
+        weighting="inverse_t",
+        parameters={"transition_multiplier": 2.0},
+    )
+
+    objective = cosyvoice3_training_objective(recipe)
+
+    assert objective == SemanticTransitionWeightedMaskedCleanTokenCrossEntropy(
+        transition_weighting=SemanticTransitionLossWeighting(transition_multiplier=2)
     )

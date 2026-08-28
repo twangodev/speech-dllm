@@ -70,6 +70,8 @@ class MaskedDenoisingTrainingStep(Generic[ConditioningT]):
         }
         for index, codebook_loss in enumerate(denoising_loss.per_codebook_loss):
             metrics[f"loss/codebook_{index}"] = _as_float(codebook_loss)
+        for diagnostic in getattr(denoising_loss, "diagnostics", ()):
+            metrics[f"objective/{diagnostic.name}"] = _as_float(diagnostic.value)
         group_indices = getattr(state, "corruption_group_indices", None)
         group_names = getattr(state, "corruption_group_names", ())
         if group_indices is not None:

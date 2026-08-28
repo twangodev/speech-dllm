@@ -1,0 +1,45 @@
+"""CosyVoice3 denoising-objective composition from experiment recipes."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from speech_dllm.contracts import DenoisingObjective
+from speech_dllm.diffusion import (
+    MaskedCleanTokenCrossEntropy,
+    SemanticTransitionLossWeighting,
+    SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
+)
+from speech_dllm.experiments import DiffusionRecipe
+
+MASKED_X0_CROSS_ENTROPY = "masked_x0_cross_entropy"
+SEMANTIC_TRANSITION_WEIGHTED_MASKED_X0_CROSS_ENTROPY = (
+    "semantic_transition_weighted_masked_x0_cross_entropy"
+)
+
+
+class SemanticTransitionObjectiveParameters(BaseModel):
+    """Strict parameters for semantic-transition loss rebalancing."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    transition_multiplier: float = Field(gt=1, allow_inf_nan=False)
+
+
+def cosyvoice3_training_objective(recipe: DiffusionRecipe) -> DenoisingObjective:
+    """Build the exact objective declared by a CosyVoice3 diffusion recipe."""
+
+    if recipe.weighting != "inverse_t":
+        raise ValueError("CosyVoice3 diffusion training supports only inverse_t weighting")
+    if recipe.objective == MASKED_X0_CROSS_ENTROPY:
+        if recipe.parameters:
+            raise ValueError("masked_x0_cross_entropy does not accept diffusion parameters")
+        return MaskedCleanTokenCrossEntropy()
+    if recipe.objective == SEMANTIC_TRANSITION_WEIGHTED_MASKED_X0_CROSS_ENTROPY:
+        parameters = SemanticTransitionObjectiveParameters.model_validate(recipe.parameters)
+        return SemanticTransitionWeightedMaskedCleanTokenCrossEntropy(
+            transition_weighting=SemanticTransitionLossWeighting(
+                transition_multiplier=parameters.transition_multiplier
+            )
+        )
+    raise ValueError(f"unsupported CosyVoice3 diffusion objective: {recipe.objective!r}")

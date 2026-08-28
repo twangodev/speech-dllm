@@ -6,6 +6,7 @@ from speech_dllm.domain.corruption import CorruptionMaskSelection
 from speech_dllm.domain.denoising import (
     CleanTokenDistribution,
     DenoisingLoss,
+    DenoisingLossDiagnostic,
     DenoisingProblem,
     DenoisingState,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "CorruptedSpeechTokenLattice",
     "CorruptionMaskSelection",
     "DenoisingLoss",
+    "DenoisingLossDiagnostic",
     "DenoisingProblem",
     "DenoisingState",
     "GeneratedSpeechTokenLattice",

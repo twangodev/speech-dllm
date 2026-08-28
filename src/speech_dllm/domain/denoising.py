@@ -131,6 +131,20 @@ class CleanTokenDistribution:
 
 
 @dataclass(frozen=True, slots=True)
+class DenoisingLossDiagnostic:
+    """One named scalar emitted by a denoising objective."""
+
+    name: str
+    value: Tensor
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("Denoising loss diagnostic names must not be empty")
+        if self.value.ndim != 0:
+            raise ValueError("Denoising loss diagnostics must be scalar")
+
+
+@dataclass(frozen=True, slots=True)
 class DenoisingLoss:
     """Scalar optimization loss plus independently reportable diagnostics."""
 
@@ -140,6 +154,7 @@ class DenoisingLoss:
     per_codebook_loss: tuple[Tensor, ...]
     weighted_loss_per_example: Tensor
     loss_per_target_token_per_example: Tensor
+    diagnostics: tuple[DenoisingLossDiagnostic, ...] = ()
 
     def __post_init__(self) -> None:
         if self.loss.ndim != 0:
@@ -154,3 +169,6 @@ class DenoisingLoss:
             raise ValueError("weighted_loss_per_example must have shape [batch]")
         if self.loss_per_target_token_per_example.shape != self.weighted_loss_per_example.shape:
             raise ValueError("per-example loss diagnostics must share shape [batch]")
+        diagnostic_names = tuple(diagnostic.name for diagnostic in self.diagnostics)
+        if len(diagnostic_names) != len(set(diagnostic_names)):
+            raise ValueError("Denoising loss diagnostic names must be unique")

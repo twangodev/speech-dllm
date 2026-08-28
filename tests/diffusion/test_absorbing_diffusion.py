@@ -12,6 +12,8 @@ from speech_dllm.diffusion import (
     MaskedTokenReduction,
     MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
+    SemanticTransitionLossWeighting,
+    SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
     StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
 )
@@ -286,3 +288,63 @@ def test_masked_x0_loss_does_not_interpret_padding_as_a_class_id() -> None:
 
     assert torch.isfinite(loss.loss)
     assert torch.isfinite(loss.mean_loss_per_target_token)
+
+
+def test_semantic_transition_weights_preserve_selected_loss_mass() -> None:
+    problem = make_problem()
+    selected = problem.clean_tokens.valid_token_positions
+    weighting = SemanticTransitionLossWeighting(transition_multiplier=2)
+
+    result = weighting.weights(
+        problem.clean_tokens,
+        selected,
+        dtype=torch.float32,
+    )
+
+    assert result.transition_positions.count().tolist() == [2, 2]
+    assert result.steady_positions.count().tolist() == [1, 1]
+    selected_weight_mass = (result.multipliers * selected.values).sum(dim=1)
+    assert torch.allclose(
+        selected_weight_mass,
+        selected.values.sum(dim=1).to(torch.float32),
+    )
+    assert (
+        result.multipliers[result.transition_positions.values].min()
+        > result.multipliers[result.steady_positions.values].max()
+    )
+
+
+def test_semantic_transition_objective_reports_boundary_diagnostics() -> None:
+    problem = make_problem()
+    prediction = CleanTokenDistribution(
+        logits=(torch.zeros(2, 3, 4, requires_grad=True),),
+        layout=problem.clean_tokens.layout,
+    )
+    objective = SemanticTransitionWeightedMaskedCleanTokenCrossEntropy(
+        transition_weighting=SemanticTransitionLossWeighting(transition_multiplier=2),
+    )
+
+    loss = objective.compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+
+    diagnostics = {diagnostic.name: diagnostic.value for diagnostic in loss.diagnostics}
+    assert loss.loss.requires_grad
+    assert diagnostics["semantic_transition/selected_fraction"].item() == pytest.approx(2 / 3)
+    assert diagnostics["semantic_transition/mean_cross_entropy"].item() == pytest.approx(
+        torch.log(torch.tensor(4)).item()
+    )
+    assert diagnostics["semantic_steady/mean_cross_entropy"].item() == pytest.approx(
+        torch.log(torch.tensor(4)).item()
+    )
+
+
+@pytest.mark.parametrize("transition_multiplier", (1, 0, float("inf")))
+def test_semantic_transition_weighting_requires_a_finite_emphasis(
+    transition_multiplier: float,
+) -> None:
+    with pytest.raises(ValueError, match="transition_multiplier"):
+        SemanticTransitionLossWeighting(transition_multiplier)
