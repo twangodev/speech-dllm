@@ -31,22 +31,9 @@ from speech_dllm.evaluation.speech_manifest import (
     SpeechEvaluationCase,
     SpeechEvaluationManifest,
 )
+from speech_dllm.evaluation.whisper import whisper_snapshot_digest
 from speech_dllm.evaluation.word_error_rate import (
     seed_tts_english_word_error_rate,
-)
-
-_WHISPER_SNAPSHOT_FILES = (
-    "added_tokens.json",
-    "config.json",
-    "generation_config.json",
-    "merges.txt",
-    "model.safetensors",
-    "normalizer.json",
-    "preprocessor_config.json",
-    "special_tokens_map.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "vocab.json",
 )
 
 
@@ -97,7 +84,7 @@ class SpeechScoringProvenance(BaseModel):
         return cls(
             source_match_attested=True,
             transcriber_model_directory=resolved_model_directory,
-            transcriber_model_digest=_whisper_snapshot_digest(resolved_model_directory),
+            transcriber_model_digest=whisper_snapshot_digest(resolved_model_directory),
             transcription_dtype="float16" if use_fp16 else "float32",
             speaker_similarity_model_digest=speaker_similarity_model_digest,
         )
@@ -896,21 +883,6 @@ def _sha256_file(path: Path) -> str:
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _whisper_snapshot_digest(model_directory: Path) -> str:
-    if not model_directory.is_dir():
-        raise FileNotFoundError(f"Whisper model directory is missing: {model_directory}")
-    digest = hashlib.sha256()
-    for relative_name in _WHISPER_SNAPSHOT_FILES:
-        path = model_directory / relative_name
-        if not path.is_file():
-            raise FileNotFoundError(f"Whisper snapshot file is missing: {path}")
-        digest.update(relative_name.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(_sha256_file(path).encode("ascii"))
-        digest.update(b"\n")
     return digest.hexdigest()
 
 

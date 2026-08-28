@@ -52,6 +52,7 @@ from speech_dllm.evaluation import (
     SpeechComparisonRunner,
     SpeechEvaluationAcceptancePolicy,
     SpeechEvaluationManifest,
+    SpeechEvaluationRescorer,
     SpeechEvaluationSummary,
     SpeechScoringProvenance,
     WandbSpeechEvaluationObserver,
@@ -883,6 +884,9 @@ def evaluate_speech(
         generator,
         transcriber,
         output_directory,
+        scoring_profile=transcriber.scoring_profile(
+            batch_size=transcription_batch_size,
+        ),
         transcription_batch_size=transcription_batch_size,
         speaker_similarity_scorer=similarity_scorer,
         observers=(observer,) if observer is not None else (),
@@ -896,6 +900,56 @@ def evaluate_speech(
     if observer is not None:
         observer.finish()
     console.print_json(json.dumps(summary.model_dump(mode="json")))
+
+
+@app.command("rescore-evaluation")
+def rescore_evaluation(
+    source_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Completed speech evaluation whose immutable WAVs will be rescored.",
+        ),
+    ],
+    output_directory: Annotated[
+        Path,
+        typer.Option(help="New resumable scoring projection; never overwrites the source run."),
+    ],
+    verification_pass_count: Annotated[
+        int,
+        typer.Option(
+            "--verification-passes",
+            min=2,
+            help="Identical batch-one passes required before accepting each transcript.",
+        ),
+    ] = 2,
+    asr_device: Annotated[str, typer.Option(help="PyTorch Whisper device.")] = "cuda",
+    whisper_model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local Whisper-large-v3 snapshot."),
+    ] = DEFAULT_WHISPER_MODEL_ROOT,
+) -> None:
+    """Rescore existing audio with verified FP32 batch-one Whisper inference."""
+
+    import torch
+
+    transcriber = WhisperLargeV3Transcriber(
+        whisper_model_directory,
+        device=asr_device,
+        dtype=torch.float32,
+    )
+    scoring_profile = transcriber.scoring_profile(
+        batch_size=1,
+        verification_pass_count=verification_pass_count,
+    )
+    report = SpeechEvaluationRescorer(
+        transcriber,
+        scoring_profile,
+        output_directory,
+    ).run(source_directory)
+    console.print_json(json.dumps(report.model_dump(mode="json")))
 
 
 @app.command("score-adaptive-attempt-control")
@@ -1083,6 +1137,12 @@ def compare_evaluations(
         bool,
         typer.Option(help="Report failed checks without returning a nonzero exit code."),
     ] = False,
+    attest_legacy_scoring_match: Annotated[
+        bool,
+        typer.Option(
+            help="Declare that provenance-free runs used identical ASR scoring settings."
+        ),
+    ] = False,
 ) -> None:
     """Gate quality gains on matched speech pacing instead of WER alone."""
 
@@ -1097,6 +1157,7 @@ def compare_evaluations(
         candidate_directory,
         baseline_directory,
         policy=policy,
+        attest_legacy_scoring_match=attest_legacy_scoring_match,
     )
     console.print_json(json.dumps(verdict.model_dump(mode="json")))
     if not verdict.passed and not report_only:

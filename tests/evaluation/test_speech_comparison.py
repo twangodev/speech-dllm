@@ -15,6 +15,18 @@ from speech_dllm.evaluation import (
     SpeechComparisonRunner,
     SpeechEvaluationCase,
     SpeechEvaluationManifest,
+    SpeechEvaluationScoringProfile,
+)
+
+SCORING_PROFILE = SpeechEvaluationScoringProfile(
+    transcriber_name="fixture-transcriber",
+    transcriber_model_directory=Path("/fixture/transcriber"),
+    transcriber_model_digest="1" * 64,
+    transcription_dtype="float32",
+    transcription_batch_size=4,
+    language="english",
+    task="transcribe",
+    word_error_metric_identity="fixture-wer-v1",
 )
 
 
@@ -130,6 +142,7 @@ def test_comparison_runner_generates_scores_summarizes_and_resumes(tmp_path: Pat
         generator,
         transcriber,
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     )
 
@@ -156,6 +169,7 @@ def test_comparison_runner_generates_scores_summarizes_and_resumes(tmp_path: Pat
         resumed_generator,
         resumed_transcriber,
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     ).run(manifest, seeds=(7, 11))
 
@@ -173,6 +187,7 @@ def test_comparison_runner_enriches_existing_records_with_speaking_rate(
         FixtureGenerator(),
         FixtureTranscriber(("The morning light filled the quiet room.",)),
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     ).run(manifest, seeds=(7,))
     record_path = next((output_directory / "records").glob("*.json"))
@@ -186,6 +201,7 @@ def test_comparison_runner_enriches_existing_records_with_speaking_rate(
         FixtureGenerator(),
         FixtureTranscriber(()),
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     ).run(manifest, seeds=(7,))
 
@@ -201,6 +217,7 @@ def test_comparison_runner_allows_backends_without_token_stage_timings(tmp_path:
         FixtureGenerator(report_token_rtf=False),
         FixtureTranscriber(("The morning light filled the quiet room.",)),
         tmp_path / "evaluation",
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     ).run(manifest, seeds=(7,))
 
@@ -217,6 +234,7 @@ def test_comparison_runner_summarizes_adaptive_attempts_and_retry_rate(tmp_path:
         FixtureGenerator(report_adaptive_retry=True),
         FixtureTranscriber(("The morning light filled the quiet room.",)),
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     ).run(manifest, seeds=(7,))
 
@@ -239,6 +257,7 @@ def test_comparison_runner_enriches_existing_records_with_speaker_similarity(
         FixtureGenerator(),
         FixtureTranscriber(("The morning light filled the quiet room.",)),
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
     ).run(manifest, seeds=(7,))
     scorer = FixtureSpeakerSimilarityScorer()
@@ -247,6 +266,7 @@ def test_comparison_runner_enriches_existing_records_with_speaker_similarity(
         FixtureGenerator(),
         FixtureTranscriber(()),
         output_directory,
+        scoring_profile=SCORING_PROFILE,
         transcription_batch_size=4,
         speaker_similarity_scorer=scorer,
     ).run(manifest, seeds=(7,))

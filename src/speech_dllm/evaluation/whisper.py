@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import torch
+
+from speech_dllm.evaluation.speech_scoring import SpeechEvaluationScoringProfile
+
+_WHISPER_SNAPSHOT_FILES = (
+    "added_tokens.json",
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "normalizer.json",
+    "preprocessor_config.json",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.json",
+)
 
 
 class WhisperLargeV3Transcriber:
@@ -28,6 +45,7 @@ class WhisperLargeV3Transcriber:
         if self.device.type == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA was requested but torch.cuda.is_available() is false")
         self.dtype = dtype
+        self._model_digest: str | None = None
         self.processor: Any = WhisperProcessor.from_pretrained(
             self.model_directory,
             local_files_only=True,
@@ -41,6 +59,28 @@ class WhisperLargeV3Transcriber:
         )
         self.model: Any = model.to(self.device)
         self.model.eval()
+
+    def scoring_profile(
+        self,
+        *,
+        batch_size: int,
+        verification_pass_count: int = 1,
+    ) -> SpeechEvaluationScoringProfile:
+        if self.dtype not in (torch.float16, torch.float32):
+            raise ValueError(f"unsupported Whisper scoring dtype: {self.dtype}")
+        if self._model_digest is None:
+            self._model_digest = whisper_snapshot_digest(self.model_directory)
+        return SpeechEvaluationScoringProfile(
+            transcriber_name="whisper-large-v3",
+            transcriber_model_directory=self.model_directory,
+            transcriber_model_digest=self._model_digest,
+            transcription_dtype="float16" if self.dtype is torch.float16 else "float32",
+            transcription_batch_size=batch_size,
+            verification_pass_count=verification_pass_count,
+            language="english",
+            task="transcribe",
+            word_error_metric_identity="seed-tts-english-wer-v1",
+        )
 
     @torch.inference_mode()
     def transcribe(
@@ -88,3 +128,29 @@ def _load_16khz_audio(path: Path) -> Any:
     if sample_rate_hz != 16_000:
         waveform = signal.resample(waveform, int(len(waveform) * 16_000 / sample_rate_hz))
     return waveform
+
+
+def whisper_snapshot_digest(model_directory: str | Path) -> str:
+    """Hash the exact local files that define a Whisper snapshot."""
+
+    resolved_directory = Path(model_directory).expanduser().resolve()
+    if not resolved_directory.is_dir():
+        raise FileNotFoundError(f"Whisper model directory is missing: {resolved_directory}")
+    digest = hashlib.sha256()
+    for relative_name in _WHISPER_SNAPSHOT_FILES:
+        path = resolved_directory / relative_name
+        if not path.is_file():
+            raise FileNotFoundError(f"Whisper snapshot file is missing: {path}")
+        digest.update(relative_name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(_sha256_file(path).encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()

@@ -345,6 +345,10 @@ def test_evaluate_command_composes_resident_generator_and_seed_sweep(
         def __init__(self, model_directory: Path, **kwargs: object) -> None:
             observed["transcriber"] = (model_directory, kwargs)
 
+        def scoring_profile(self, **kwargs: object) -> SimpleNamespace:
+            observed["scoring_profile"] = kwargs
+            return SimpleNamespace(digest="scoring-profile")
+
     class FakeRunner:
         def __init__(
             self,
@@ -412,6 +416,7 @@ def test_evaluate_command_composes_resident_generator_and_seed_sweep(
     assert result.exit_code == 0, result.output
     assert observed["sampling_steps"] == 8
     assert observed["seeds"] == (7, 11)
+    assert observed["scoring_profile"] == {"batch_size": 8}
     assert '"sample_count": 2' in result.output
 
 
@@ -455,6 +460,9 @@ def test_evaluate_command_selects_native_autoregressive_generator(
     class FakeTranscriber:
         def __init__(self, model_directory: Path, **kwargs: object) -> None:
             pass
+
+        def scoring_profile(self, **kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(digest="scoring-profile")
 
     class FakeRunner:
         def __init__(self, generator: Any, *args: object, **kwargs: object) -> None:
@@ -542,9 +550,11 @@ def test_compare_evaluations_command_enforces_visible_policy(
         baseline_directory: Path,
         *,
         policy: SpeechEvaluationAcceptancePolicy,
+        attest_legacy_scoring_match: bool,
     ) -> FakeVerdict:
         observed["directories"] = (candidate_directory, baseline_directory)
         observed["policy"] = policy
+        observed["attest_legacy_scoring_match"] = attest_legacy_scoring_match
         return FakeVerdict()
 
     monkeypatch.setattr("speech_dllm.cli.compare_speech_evaluation_runs", compare)

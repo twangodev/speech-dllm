@@ -16,6 +16,7 @@ from speech_dllm.evaluation.speech_manifest import (
     SpeechEvaluationCase,
     SpeechEvaluationManifest,
 )
+from speech_dllm.evaluation.speech_scoring import SpeechEvaluationScoringProfile
 from speech_dllm.evaluation.word_error_rate import seed_tts_english_word_error_rate
 
 
@@ -106,6 +107,8 @@ class SpeechEvaluationRecord(BaseModel):
     generation_retry_count: int = Field(default=0, ge=0)
     speaker_similarity: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
     speaker_similarity_model_digest: str | None = Field(default=None, min_length=1)
+    scoring_profile_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    scored_audio_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def validate_generation_attempt_counts(self) -> SpeechEvaluationRecord:
@@ -176,6 +179,7 @@ class SpeechEvaluationSummary(BaseModel):
         le=1,
         allow_inf_nan=False,
     )
+    scoring_profile_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     def write(self, path: str | Path) -> None:
         write_json_atomically(path, self.model_dump(mode="json"))
@@ -190,6 +194,7 @@ class SpeechComparisonRunner:
         transcriber: SpeechTranscriber,
         output_directory: str | Path,
         *,
+        scoring_profile: SpeechEvaluationScoringProfile,
         transcription_batch_size: int = 8,
         speaker_similarity_scorer: SpeakerSimilarityScorer | None = None,
         observers: Sequence[SpeechEvaluationObserver] = (),
@@ -200,6 +205,9 @@ class SpeechComparisonRunner:
         self.transcriber = transcriber
         self.output_directory = Path(output_directory).expanduser().resolve()
         self.transcription_batch_size = transcription_batch_size
+        if scoring_profile.transcription_batch_size != transcription_batch_size:
+            raise ValueError("scoring profile batch size does not match the comparison runner")
+        self.scoring_profile = scoring_profile
         self.speaker_similarity_scorer = speaker_similarity_scorer
         self.observers = tuple(observers)
 
@@ -227,7 +235,14 @@ class SpeechComparisonRunner:
                 record_path = records_directory / f"{sample_id}.json"
                 if record_path.is_file():
                     record = SpeechEvaluationRecord.read(record_path)
-                    _qualify_record(record, manifest, case, seed, self.generator)
+                    _qualify_record(
+                        record,
+                        manifest,
+                        case,
+                        seed,
+                        self.generator,
+                        self.scoring_profile,
+                    )
                     completed_records.append(record)
                     continue
 
@@ -283,6 +298,7 @@ class SpeechComparisonRunner:
                 end_to_end_rtf=_required_metric(artifact, "end_to_end_rtf"),
                 generation_attempt_count=generation_attempt_count,
                 generation_retry_count=generation_retry_count,
+                scoring_profile_digest=self.scoring_profile.digest,
             )
             record.write(record_path)
             completed_records.append(record)
@@ -302,6 +318,7 @@ class SpeechComparisonRunner:
             manifest=manifest,
             generator=self.generator,
             seeds=resolved_seeds,
+            scoring_profile=self.scoring_profile,
         )
         summary.write(self.output_directory / "summary.json")
         for observer in self.observers:
@@ -344,6 +361,7 @@ def _qualify_record(
     case: SpeechEvaluationCase,
     seed: int,
     generator: SpeechSampleGenerator,
+    scoring_profile: SpeechEvaluationScoringProfile,
 ) -> None:
     expected = {
         "case_id": case.case_id,
@@ -352,6 +370,7 @@ def _qualify_record(
         "recipe_digest": generator.recipe_digest,
         "checkpoint_digest": generator.checkpoint_digest,
         "target_text": case.target_text,
+        "scoring_profile_digest": scoring_profile.digest,
     }
     mismatches = {
         name: (getattr(record, name), value)
@@ -492,6 +511,7 @@ def _summarize(
     manifest: SpeechEvaluationManifest,
     generator: SpeechSampleGenerator,
     seeds: tuple[int, ...],
+    scoring_profile: SpeechEvaluationScoringProfile,
 ) -> SpeechEvaluationSummary:
     expected_sample_count = len(manifest.cases) * len(seeds)
     if len(records) != expected_sample_count:
@@ -587,6 +607,7 @@ def _summarize(
         p95_speaker_similarity=(
             _nearest_rank_percentile(speaker_similarities, 0.95) if speaker_similarities else None
         ),
+        scoring_profile_digest=scoring_profile.digest,
     )
 
 

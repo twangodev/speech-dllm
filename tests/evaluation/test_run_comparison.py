@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,7 @@ def _write_run(
             end_to_end_rtf=0.2,
             speaker_similarity=similarity,
             speaker_similarity_model_digest="speaker-model",
+            scoring_profile_digest="1" * 64,
         ).write(records_directory / f"{sample_id}.json")
 
 
@@ -137,3 +139,40 @@ def test_acceptance_policy_rejects_inverted_duration_bounds() -> None:
             minimum_median_duration_ratio=1.1,
             maximum_median_duration_ratio=1.0,
         )
+
+
+def test_paired_run_comparison_requires_explicit_legacy_scoring_attestation(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "candidate"
+    baseline = tmp_path / "baseline"
+    _write_run(candidate, durations=(1.0,), errors=(0,), similarities=(0.7,))
+    _write_run(baseline, durations=(1.0,), errors=(0,), similarities=(0.7,))
+    for path in (*candidate.glob("records/*.json"), *baseline.glob("records/*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        del payload["scoring_profile_digest"]
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="explicitly attest"):
+        compare_speech_evaluation_runs(candidate, baseline)
+
+    verdict = compare_speech_evaluation_runs(
+        candidate,
+        baseline,
+        attest_legacy_scoring_match=True,
+    )
+    assert verdict.passed
+
+
+def test_paired_run_comparison_rejects_different_scoring_profiles(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    baseline = tmp_path / "baseline"
+    _write_run(candidate, durations=(1.0,), errors=(0,), similarities=(0.7,))
+    _write_run(baseline, durations=(1.0,), errors=(0,), similarities=(0.7,))
+    baseline_record_path = next(baseline.glob("records/*.json"))
+    payload = json.loads(baseline_record_path.read_text(encoding="utf-8"))
+    payload["scoring_profile_digest"] = "2" * 64
+    baseline_record_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="different scoring profiles"):
+        compare_speech_evaluation_runs(candidate, baseline)

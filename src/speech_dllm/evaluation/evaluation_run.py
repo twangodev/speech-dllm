@@ -30,6 +30,9 @@ class SpeechEvaluationRun:
         manifest_digests = {record.manifest_digest for record in records}
         if len(manifest_digests) != 1:
             raise ValueError("evaluation run records do not share one manifest digest")
+        scoring_profile_digests = {record.scoring_profile_digest for record in records}
+        if len(scoring_profile_digests) != 1:
+            raise ValueError("evaluation run records do not share one scoring profile")
         return cls(directory=resolved_directory, records=records)
 
     @property
@@ -39,6 +42,10 @@ class SpeechEvaluationRun:
     @property
     def seeds(self) -> tuple[int, ...]:
         return tuple(sorted({record.seed for record in self.records}))
+
+    @property
+    def scoring_profile_digest(self) -> str | None:
+        return self.records[0].scoring_profile_digest
 
     def records_for_seed(self, seed: int | None = None) -> tuple[SpeechEvaluationRecord, ...]:
         selected_seed = self._resolve_seed(seed)

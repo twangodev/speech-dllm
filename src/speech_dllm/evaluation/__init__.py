@@ -95,6 +95,11 @@ from speech_dllm.evaluation.speech_manifest import (
     SpeechEvaluationCase,
     SpeechEvaluationManifest,
 )
+from speech_dllm.evaluation.speech_rescoring import (
+    SpeechEvaluationRescorer,
+    SpeechEvaluationRescoreReport,
+)
+from speech_dllm.evaluation.speech_scoring import SpeechEvaluationScoringProfile
 from speech_dllm.evaluation.token_metrics import (
     ConfidenceCalibration,
     ConfidenceCalibrationAccumulator,
@@ -175,7 +180,10 @@ __all__ = [
     "SpeechEvaluationManifest",
     "SpeechEvaluationObserver",
     "SpeechEvaluationRecord",
+    "SpeechEvaluationRescoreReport",
+    "SpeechEvaluationRescorer",
     "SpeechEvaluationRun",
+    "SpeechEvaluationScoringProfile",
     "SpeechEvaluationSummary",
     "SpeechEvaluationVerdict",
     "SpeechSampleGenerator",

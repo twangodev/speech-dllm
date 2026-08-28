@@ -89,11 +89,17 @@ def compare_speech_evaluation_runs(
     baseline_directory: str | Path,
     *,
     policy: SpeechEvaluationAcceptancePolicy | None = None,
+    attest_legacy_scoring_match: bool = False,
 ) -> SpeechEvaluationVerdict:
     """Compare exactly matched case-and-seed records and evaluate explicit gates."""
 
     candidate_run = SpeechEvaluationRun.load(candidate_directory)
     baseline_run = SpeechEvaluationRun.load(baseline_directory)
+    _require_matching_scoring_profiles(
+        candidate_run,
+        baseline_run,
+        attest_legacy_scoring_match=attest_legacy_scoring_match,
+    )
     candidate_path = candidate_run.directory
     baseline_path = baseline_run.directory
     candidate_records = {(record.case_id, record.seed): record for record in candidate_run.records}
@@ -150,6 +156,27 @@ def compare_speech_evaluation_runs(
         checks=checks,
         passed=all(check.passed for check in checks),
     )
+
+
+def _require_matching_scoring_profiles(
+    candidate: SpeechEvaluationRun,
+    baseline: SpeechEvaluationRun,
+    *,
+    attest_legacy_scoring_match: bool,
+) -> None:
+    candidate_digest = candidate.scoring_profile_digest
+    baseline_digest = baseline.scoring_profile_digest
+    if candidate_digest is None or baseline_digest is None:
+        if candidate_digest != baseline_digest:
+            raise ValueError("candidate and baseline scoring provenance availability differs")
+        if not attest_legacy_scoring_match:
+            raise ValueError(
+                "legacy evaluations have no scoring provenance; explicitly attest that their "
+                "ASR model, precision, batch size, language, task, and WER metric match"
+            )
+        return
+    if candidate_digest != baseline_digest:
+        raise ValueError("candidate and baseline were produced by different scoring profiles")
 
 
 def _require_matched_runs(
