@@ -26,6 +26,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p10_qualification.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p25_qualification.yaml",
+        "recipes/experiments/delta_tts/cosyvoice3_semantic_transition_x2_qualification.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
     ),
 )
@@ -221,6 +222,41 @@ def test_cosyvoice_bounded_span_qualification_recipes_isolate_mixture_rate() -> 
     assert p10.recipe.data == p25.recipe.data
     assert p10.recipe.optimization == p25.recipe.optimization
     assert p10.recipe.optimization.max_steps == 101_000
+
+
+def test_cosyvoice_transition_qualification_isolates_the_training_objective() -> None:
+    baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    qualification = load_recipe(
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/"
+        "cosyvoice3_semantic_transition_x2_qualification.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    assert qualification.recipe.diffusion.objective == (
+        "semantic_transition_weighted_masked_x0_cross_entropy"
+    )
+    assert qualification.recipe.diffusion.parameters == {"transition_multiplier": 2.0}
+    assert qualification.recipe.diffusion.corruption_geometry.name == "independent_token"
+    assert qualification.recipe.model == baseline.recipe.model
+    assert qualification.recipe.data == baseline.recipe.data
+    assert qualification.recipe.optimization.max_steps == 101_000
+
+
+def test_cosyvoice_rejects_unknown_transition_objective_parameters() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/"
+        "cosyvoice3_semantic_transition_x2_qualification.yaml"
+    )
+    diffusion = resolved.recipe.diffusion.model_copy(
+        update={"parameters": {"transition_multiplier": 2.0, "surprise": True}}
+    )
+    recipe = resolved.recipe.model_copy(update={"diffusion": diffusion})
+
+    issues = RegisteredBackendRecipeValidator().validate_recipe(recipe)
+
+    assert any(
+        issue.path == "diffusion.objective" and "surprise" in issue.message for issue in issues
+    )
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,36 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-semantic-transition-x2-qualification
+  seed: 42
+  description: Qualify normalized two-times semantic-transition loss weighting from 100k
+  tags: [experimental, delta-tts, transition-weighting, qualification]
+
+diffusion:
+  objective: semantic_transition_weighted_masked_x0_cross_entropy
+  parameters:
+    transition_multiplier: 2.0
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 0
+  max_steps: 101000
+  parameters:
+    checkpoint_every_steps: 1000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-transition-objective-qualification
+    job_type: continued-training
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Masked semantic tokens at true target transitions receive two-times relative cross-entropy weight.
+      - Per-example weights are renormalized so each selected semantic stream retains its original total loss mass.
+      - Corruption remains independent Bernoulli masking at the sampled noise level.
+      - Training warm-starts the 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - This qualification runs for one thousand additional updates at a reduced learning rate.
