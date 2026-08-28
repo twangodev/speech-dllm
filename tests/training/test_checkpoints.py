@@ -7,6 +7,7 @@ from typing import Any
 
 from speech_dllm.runtime.disk_guard import DiskSpacePolicy
 from speech_dllm.training.checkpoints import (
+    TrainingCheckpointReference,
     TrainingCheckpointStore,
     capture_rng_state,
     restore_rng_state,
@@ -88,6 +89,31 @@ def test_checkpoint_can_restore_one_declared_component_for_inference(tmp_path: P
     assert adaptation.value == 17
     assert optimizer.value == 101
     assert restored_state == {"global_step": 1}
+
+
+def test_checkpoint_reference_qualifies_and_restores_one_component(tmp_path: Path) -> None:
+    store = TrainingCheckpointStore(
+        tmp_path / "checkpoints",
+        disk_space_policy=DiskSpacePolicy(
+            minimum_free_bytes=0,
+            minimum_free_fraction=0,
+        ),
+    )
+    adaptation = IntegerState(17)
+    checkpoint_path = store.save(
+        "step-000001",
+        components={"adaptation": adaptation, "optimizer": IntegerState(23)},
+        training_state={"global_step": 1},
+    )
+    adaptation.value = 99
+
+    reference = TrainingCheckpointReference.resolve(checkpoint_path)
+    training_state = reference.load_selected(components={"adaptation": adaptation})
+
+    assert reference.directory == checkpoint_path.resolve()
+    assert reference.manifest.global_step == 1
+    assert adaptation.value == 17
+    assert training_state == {"global_step": 1}
 
 
 def test_checkpoint_rejects_an_undeclared_selected_component(tmp_path: Path) -> None:

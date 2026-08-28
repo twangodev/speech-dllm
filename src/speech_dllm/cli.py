@@ -529,6 +529,19 @@ def train(
         Path | None,
         typer.Option(help="Exact immutable token-cache directory, not its catalog root."),
     ] = None,
+    initial_checkpoint: Annotated[
+        Path | None,
+        typer.Option(
+            "--initial-checkpoint",
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help=(
+                "Warm-start trainable adaptation and data cursor; optimizer, scheduler, "
+                "and diffusion RNG start fresh."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Execute a typed recipe through its registered experiment composition root."""
 
@@ -540,6 +553,11 @@ def train(
         resolved.recipe.experiment.name
     )
     if resolved.recipe.backend.name == "synthetic":
+        if initial_checkpoint is not None:
+            raise typer.BadParameter(
+                "--initial-checkpoint is supported only by the CosyVoice3 training adapter",
+                param_hint="--initial-checkpoint",
+            )
         result = run_synthetic_experiment(
             resolved,
             run_directory=selected_run_directory,
@@ -580,6 +598,7 @@ def train(
             model_directory=model_directory,
             token_cache_directory=token_cache_directory,
             max_steps=max_steps,
+            initial_checkpoint_directory=initial_checkpoint,
         )
         console.print(f"completed [bold]{result.final_state.global_step}[/] updates")
         console.print(f"run directory: {result.run_directory.resolve()}")

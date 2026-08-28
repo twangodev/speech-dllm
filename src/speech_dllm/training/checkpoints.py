@@ -55,6 +55,34 @@ class CheckpointManifest:
     global_step: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class TrainingCheckpointReference:
+    """A qualified immutable checkpoint directory and its verified manifest."""
+
+    directory: Path
+    manifest: CheckpointManifest
+
+    @classmethod
+    def resolve(cls, checkpoint_directory: str | Path) -> TrainingCheckpointReference:
+        directory = Path(checkpoint_directory).expanduser().resolve()
+        if not directory.is_dir():
+            raise FileNotFoundError(f"checkpoint directory is missing: {directory}")
+        store = TrainingCheckpointStore(directory.parent)
+        return cls(directory=directory, manifest=store.read_manifest(directory.name))
+
+    def load_selected(
+        self,
+        *,
+        components: Mapping[str, Stateful],
+        map_location: str | Any = "cpu",
+    ) -> dict[str, Any]:
+        return TrainingCheckpointStore(self.directory.parent).load_selected(
+            self.directory.name,
+            components=components,
+            map_location=map_location,
+        )
+
+
 class TrainingCheckpointStore:
     """Publish immutable checkpoint directories and an atomic latest pointer."""
 

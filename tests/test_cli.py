@@ -138,6 +138,25 @@ def test_train_command_runs_synthetic_recipe(tmp_path: Path) -> None:
     assert run_directory.is_dir()
 
 
+def test_train_command_rejects_warm_start_for_synthetic_backend(tmp_path: Path) -> None:
+    checkpoint_directory = tmp_path / "checkpoint"
+    checkpoint_directory.mkdir()
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(REPOSITORY_ROOT / "recipes/sanity/synthetic_masked_denoising.yaml"),
+            "--initial-checkpoint",
+            str(checkpoint_directory),
+        ],
+        terminal_width=200,
+    )
+
+    assert result.exit_code == 2
+    assert "CosyVoice3 training adapter" in " ".join(result.output.split())
+
+
 def test_sample_command_forwards_traceable_inputs(monkeypatch: Any, tmp_path: Path) -> None:
     checkpoint_directory = tmp_path / "step-00000001"
     checkpoint_directory.mkdir()

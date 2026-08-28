@@ -107,7 +107,7 @@ def test_contiguous_span_masking_selects_one_exact_frame_interval() -> None:
         assert selected_indices.numel() == expected_frame_count
         assert torch.equal(
             selected_indices,
-            torch.arange(selected_indices[0], selected_indices[-1] + 1),
+            torch.arange(int(selected_indices[0]), int(selected_indices[-1]) + 1),
         )
 
 

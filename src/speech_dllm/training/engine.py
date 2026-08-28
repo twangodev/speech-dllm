@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from dataclasses import dataclass, fields
+from typing import Any, Protocol, cast, runtime_checkable
 
 from speech_dllm.training.metrics import MetricEvent, MetricSink
 from speech_dllm.training.ports import TrainingRuntime
@@ -52,6 +52,22 @@ class TrainingState:
     batches_in_epoch: int = 0
     examples_seen: int = 0
     selected_tokens_seen: int = 0
+
+    @classmethod
+    def from_checkpoint(cls, payload: Mapping[str, object]) -> TrainingState:
+        expected_fields = {field.name for field in fields(cls)}
+        if set(payload) != expected_fields:
+            raise ValueError(
+                "checkpoint training-state fields do not match the current engine; "
+                f"missing={sorted(expected_fields - set(payload))}, "
+                f"unexpected={sorted(set(payload) - expected_fields)}"
+            )
+        if any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in payload.values()
+        ):
+            raise ValueError("checkpoint training-state counters must be non-negative integers")
+        return cls(**cast(dict[str, int], dict(payload)))
 
     def after_batch(
         self,

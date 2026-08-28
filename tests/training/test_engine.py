@@ -3,6 +3,8 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import Any
 
+import pytest
+
 from speech_dllm.training.engine import TrainingLoop, TrainingLoopConfig, TrainingState
 from speech_dllm.training.metrics import MetricEvent
 from speech_dllm.training.training_step import TrainingStepResult
@@ -80,6 +82,34 @@ class RecordingMetricSink:
 
     def write(self, event: MetricEvent) -> None:
         self.events.append(event)
+
+
+def test_checkpoint_training_state_requires_every_non_negative_counter() -> None:
+    state = TrainingState.from_checkpoint(
+        {
+            "global_step": 100_000,
+            "micro_step": 100_000,
+            "epoch": 1,
+            "batches_in_epoch": 25,
+            "examples_seen": 1_600_000,
+            "selected_tokens_seen": 113_000_000,
+        }
+    )
+
+    assert state.global_step == 100_000
+    with pytest.raises(ValueError, match="fields do not match"):
+        TrainingState.from_checkpoint({"global_step": 100_000})
+    with pytest.raises(ValueError, match="non-negative integers"):
+        TrainingState.from_checkpoint(
+            {
+                "global_step": -1,
+                "micro_step": 100_000,
+                "epoch": 1,
+                "batches_in_epoch": 25,
+                "examples_seen": 1_600_000,
+                "selected_tokens_seen": 113_000_000,
+            }
+        )
 
 
 def test_training_loop_accumulates_exactly_before_each_update() -> None:

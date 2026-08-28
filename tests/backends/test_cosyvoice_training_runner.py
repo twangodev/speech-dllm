@@ -3,7 +3,9 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from speech_dllm.backends.cosyvoice3.training_runner import _enable_gradient_checkpointing
+from speech_dllm.backends.cosyvoice3.training_runner import (
+    _enable_gradient_checkpointing,
+)
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
 
 

@@ -69,6 +69,7 @@ from speech_dllm.training import (
     MaskedDenoisingTrainingStep,
     SingleDeviceRuntime,
     TorchGeneratorState,
+    TrainingCheckpointReference,
     TrainingCheckpointStore,
     TrainingLoop,
     TrainingLoopConfig,
@@ -94,6 +95,7 @@ def run_cosyvoice3_training(
     model_directory: str | Path,
     token_cache_directory: str | Path,
     max_steps: int | None = None,
+    initial_checkpoint_directory: str | Path | None = None,
 ) -> CosyVoice3TrainingResult:
     if max_steps is not None:
         resolved_recipe = with_max_steps(resolved_recipe, max_steps)
@@ -155,6 +157,20 @@ def run_cosyvoice3_training(
         expected_fingerprint=expected_token_cache,
     )
     token_cache.require_exact_coverage(record.utterance_id for record in manifest)
+    warm_start = (
+        TrainingCheckpointReference.resolve(initial_checkpoint_directory)
+        if initial_checkpoint_directory is not None
+        else None
+    )
+    if warm_start is not None:
+        if "adaptation" not in warm_start.manifest.components:
+            raise ValueError("initial checkpoint does not contain an adaptation component")
+        if warm_start.manifest.global_step is None:
+            raise ValueError("initial checkpoint does not declare its global step")
+        if warm_start.manifest.global_step >= total_steps:
+            raise ValueError(
+                "optimization.max_steps must exceed the initial checkpoint global step"
+            )
     run.initialize(
         resolved_recipe,
         ProvenanceRecord(
@@ -180,6 +196,17 @@ def run_cosyvoice3_training(
                     uri=str((model_snapshot.root / TOKENIZER_FILENAME).resolve()),
                     sha256=expected_token_cache.checkpoint_sha256,
                 ),
+                *(
+                    (
+                        ArtifactIdentity(
+                            name="initial-training-checkpoint",
+                            uri=str(warm_start.directory),
+                            sha256=warm_start.manifest.payload_sha256,
+                        ),
+                    )
+                    if warm_start is not None
+                    else ()
+                ),
             ),
             dataset_manifest_sha256=manifest.digest,
             token_cache_sha256=token_cache.fingerprint.digest,
@@ -199,7 +226,15 @@ def run_cosyvoice3_training(
             sequence=0,
             timestamp=datetime.now(timezone.utc),
             event="status",
-            payload={"status": "loading_backend", "device": str(selected_device)},
+            payload={
+                "status": "loading_backend",
+                "device": str(selected_device),
+                **(
+                    {"initial_global_step": warm_start.manifest.global_step}
+                    if warm_start is not None
+                    else {}
+                ),
+            },
         )
     )
 
@@ -240,6 +275,17 @@ def run_cosyvoice3_training(
         model = cast(nn.Module, loaded.backend.denoiser)
         if recipe.optimization.gradient_checkpointing:
             _enable_gradient_checkpointing(model)
+        initial_state = TrainingState()
+        if warm_start is not None:
+            restored_training_state = warm_start.load_selected(
+                components={"adaptation": TrainableParameterState(model)},
+                map_location="cpu",
+            )
+            initial_state = TrainingState.from_checkpoint(restored_training_state)
+            if initial_state.global_step != warm_start.manifest.global_step:
+                raise ValueError(
+                    "initial checkpoint manifest and training state disagree on global step"
+                )
         dataset = CachedDenoisingDataset[
             CosyVoice3ConditioningInput,
             CosyVoice3Conditioning,
@@ -346,7 +392,7 @@ def run_cosyvoice3_training(
             training_step=training_step,
             metric_writer=metric_sink,
             checkpoint=checkpoint,
-        ).run()
+        ).run(initial_state=initial_state)
         if final_state.global_step % settings.checkpoint_every_steps:
             checkpoint(final_state)
         peak_vram_bytes = int(torch.cuda.max_memory_allocated(selected_device_index))
