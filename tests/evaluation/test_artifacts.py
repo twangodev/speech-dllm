@@ -155,6 +155,39 @@ def test_generation_artifact_round_trips_repeat_span_repair_evidence(
     assert GenerationArtifact.read(destination) == artifact
 
 
+def test_generation_artifact_round_trips_anchor_preserving_repair_evidence(
+    tmp_path: Path,
+) -> None:
+    values = _selected_only_retry_values()
+    values["repeat_span_repair"] = replace(
+        _repeat_span_repair(),
+        preserved_prefix_frames=1,
+        remasked_frame_count=5,
+        remasked_token_count=5,
+    )
+    adaptive_retry = AdaptiveRetryArtifact(**values)  # type: ignore[arg-type]
+    artifact = GenerationArtifact(
+        case=EvaluationCase("case-1", "target-1", "prompt-1"),
+        status=ArtifactStatus.SUCCEEDED,
+        recipe_digest="recipe-sha",
+        checkpoint_digest="checkpoint-sha",
+        audio_path=adaptive_retry.selected_attempt.candidate_audio_path,
+        token_path=adaptive_retry.selected_attempt.candidate_token_path,
+        trace_path=adaptive_retry.selected_attempt.candidate_trace_path,
+        timings=adaptive_retry.aggregate_timings,
+        adaptive_retry=adaptive_retry,
+    )
+    destination = tmp_path / "anchored-repeat-repair.artifact.json"
+
+    artifact.write(destination)
+
+    payload = json.loads(destination.read_text(encoding="utf-8"))
+    repair_payload = payload["adaptive_retry"]["repeat_span_repair"]
+    assert repair_payload["preserved_prefix_frames"] == 1
+    assert repair_payload["remasked_frame_count"] == 5
+    assert GenerationArtifact.read(destination) == artifact
+
+
 @pytest.mark.parametrize(
     ("updates", "message"),
     [
@@ -295,6 +328,8 @@ def test_repeat_span_repair_validates_order_coverage_and_codebook_count() -> Non
             remasked_frame_count=2,
             remasked_token_count=2,
         )
+    with pytest.raises(ValueError, match="smaller than minimum"):
+        replace(repair, preserved_prefix_frames=3)
 
 
 def _adaptive_retry_artifact() -> AdaptiveRetryArtifact:

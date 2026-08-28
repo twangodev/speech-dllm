@@ -486,7 +486,8 @@ class CosyVoice3InferenceSession:
             initial_elapsed_seconds=perf_counter() - initial_started,
             feature_extractor=_single_candidate_risk_features,
             repair_plan_factory=lambda candidate: MaximalIdenticalFrameRunDetector(
-                repair_recipe.minimum_run_frames
+                minimum_run_frames=repair_recipe.minimum_run_frames,
+                preserved_prefix_frames=repair_recipe.preserved_prefix_frames,
             ).detect(candidate.generated_tokens),
             repair_factory=lambda plan, attempt_seed: self._repair_token_candidate(
                 initial_candidate,
@@ -637,6 +638,7 @@ def _repeat_span_repair_artifact(
         ),
         remasked_frame_count=int(repair_plan.remasked_frame_counts.sum().item()),
         remasked_token_count=int(repair_plan.remasked_token_counts.sum().item()),
+        preserved_prefix_frames=repair_plan.preserved_prefix_frames,
     )
 
 

@@ -156,6 +156,10 @@ def test_cosyvoice_targeted_repair_recipe_pins_hard_set_q90_policy() -> None:
     (
         ({"name": "learned_repair"}, "sampling.adaptive.repair.name"),
         ({"minimum_run_frames": 1}, "sampling.adaptive.repair.minimum_run_frames"),
+        (
+            {"preserved_prefix_frames": 3},
+            "sampling.adaptive.repair.preserved_prefix_frames",
+        ),
         ({"sampling_steps": 0}, "sampling.adaptive.repair.sampling_steps"),
         ({"schedule": "cosine"}, "sampling.adaptive.repair.schedule"),
         ({"parameters": {"future": True}}, "sampling.adaptive.repair.parameters"),

@@ -40,6 +40,28 @@ def test_detector_finds_ordered_maximal_runs_and_selects_complete_frames() -> No
     assert plan.remasked_token_counts.tolist() == [7]
 
 
+def test_detector_preserves_an_anchor_at_the_start_of_each_repeat_run() -> None:
+    lattice = _lattice(
+        [[[1], [1], [1], [2], [3], [3], [3], [3], [4]]],
+        [[True] * 9],
+    )
+
+    plan = MaximalIdenticalFrameRunDetector(
+        minimum_run_frames=3,
+        preserved_prefix_frames=1,
+    ).detect(lattice)
+
+    assert plan.spans == (
+        IdenticalFrameSpan(0, 0, 3),
+        IdenticalFrameSpan(0, 4, 8),
+    )
+    assert plan.preserved_prefix_frames == 1
+    assert plan.frame_positions.tolist() == [
+        [False, True, True, False, False, True, True, True, False]
+    ]
+    assert plan.remasked_frame_counts.tolist() == [5]
+
+
 def test_detector_requires_equality_across_every_codebook() -> None:
     tokens = torch.ones((1, 5, 16), dtype=torch.int64)
     tokens[:, 3, 7] = 2
@@ -88,6 +110,18 @@ def test_detector_requires_an_integer_run_of_at_least_two(
     error_type = TypeError if isinstance(minimum_run_frames, (bool, float)) else ValueError
     with pytest.raises(error_type):
         MaximalIdenticalFrameRunDetector(minimum_run_frames)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("preserved_prefix_frames", (True, -1, 3, 1.5))
+def test_detector_requires_a_bounded_integer_preserved_prefix(
+    preserved_prefix_frames: object,
+) -> None:
+    error_type = TypeError if isinstance(preserved_prefix_frames, (bool, float)) else ValueError
+    with pytest.raises(error_type):
+        MaximalIdenticalFrameRunDetector(
+            minimum_run_frames=3,
+            preserved_prefix_frames=preserved_prefix_frames,  # type: ignore[arg-type]
+        )
 
 
 def _lattice(

@@ -139,6 +139,12 @@ class RegisteredBackendRecipeValidator:
                         "CosyVoice3 adaptive repair requires minimum_run_frames greater than 1",
                     ),
                     (
+                        0 <= repair.preserved_prefix_frames < repair.minimum_run_frames,
+                        "sampling.adaptive.repair.preserved_prefix_frames",
+                        "CosyVoice3 adaptive repair must preserve fewer frames than "
+                        "its minimum run",
+                    ),
+                    (
                         repair.sampling_steps > 0,
                         "sampling.adaptive.repair.sampling_steps",
                         "CosyVoice3 adaptive repair requires positive sampling_steps",

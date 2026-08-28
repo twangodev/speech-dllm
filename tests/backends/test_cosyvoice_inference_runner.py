@@ -150,6 +150,7 @@ def test_targeted_repair_remasks_only_repeated_spans_and_charges_bounded_work(
     repair_recipe = AdaptiveRepairRecipe(
         name="repeat_span_remask",
         minimum_run_frames=3,
+        preserved_prefix_frames=1,
         sampling_steps=4,
         schedule="linear",
     )
@@ -214,7 +215,7 @@ def test_targeted_repair_remasks_only_repeated_spans_and_charges_bounded_work(
     assert generator.seeds == [1986]
     assert generator.repair_seeds == [1_001_989]
     assert generator.repair_positions is not None
-    assert generator.repair_positions.values.squeeze(-1).tolist() == [[True, True, True, False]]
+    assert generator.repair_positions.values.squeeze(-1).tolist() == [[False, True, True, False]]
     assert generator.render_count == 2
     assert generator.render_seeds == [1986, 1_001_989]
     assert generator.render_seed == 1_001_989
@@ -229,11 +230,12 @@ def test_targeted_repair_remasks_only_repeated_spans_and_charges_bounded_work(
     repair = adaptive.repeat_span_repair
     assert repair is not None
     assert repair.minimum_run_frames == 3
+    assert repair.preserved_prefix_frames == 1
     assert repair.sampling_steps == 4
     assert repair.seed == 1_001_989
     assert [(span.start_frame, span.stop_frame) for span in repair.spans] == [(0, 3)]
-    assert repair.remasked_frame_count == 3
-    assert repair.remasked_token_count == 3
+    assert repair.remasked_frame_count == 2
+    assert repair.remasked_token_count == 2
 
 
 class _FixtureFrontend:

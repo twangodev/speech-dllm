@@ -67,11 +67,18 @@ class RepeatSpanRepairArtifact:
     spans: tuple[RepeatSpanEvidence, ...]
     remasked_frame_count: int
     remasked_token_count: int
+    preserved_prefix_frames: int = 0
 
     def __post_init__(self) -> None:
         _require_positive_integer(self.minimum_run_frames, "minimum_run_frames")
         if self.minimum_run_frames < 2:
             raise ValueError("minimum_run_frames must be at least two")
+        _require_non_negative_integer(
+            self.preserved_prefix_frames,
+            "preserved_prefix_frames",
+        )
+        if self.preserved_prefix_frames >= self.minimum_run_frames:
+            raise ValueError("preserved_prefix_frames must be smaller than minimum_run_frames")
         _require_positive_integer(self.sampling_steps, "sampling_steps")
         _require_non_negative_integer(self.seed, "seed")
         _require_repeat_span_tuple(self.spans)
@@ -93,7 +100,9 @@ class RepeatSpanRepairArtifact:
                 raise ValueError("repeat repair spans cannot overlap")
         if any(span.frame_count < self.minimum_run_frames for span in self.spans):
             raise ValueError("repeat repair span is shorter than minimum_run_frames")
-        expected_frame_count = sum(span.frame_count for span in self.spans)
+        expected_frame_count = sum(
+            span.frame_count - self.preserved_prefix_frames for span in self.spans
+        )
         if self.remasked_frame_count != expected_frame_count:
             raise ValueError("remasked_frame_count must equal the ordered span coverage")
         if self.remasked_token_count < self.remasked_frame_count:
@@ -358,6 +367,16 @@ class GenerationArtifact:
             adaptive_payload = payload.get("adaptive_retry")
             if isinstance(adaptive_payload, dict):
                 adaptive_payload.pop("repeat_span_repair", None)
+        elif (
+            self.adaptive_retry is not None
+            and self.adaptive_retry.repeat_span_repair is not None
+            and self.adaptive_retry.repeat_span_repair.preserved_prefix_frames == 0
+        ):
+            adaptive_payload = payload.get("adaptive_retry")
+            if isinstance(adaptive_payload, dict):
+                repair_payload = adaptive_payload.get("repeat_span_repair")
+                if isinstance(repair_payload, dict):
+                    repair_payload.pop("preserved_prefix_frames", None)
         return payload
 
     def write(self, path: str | Path) -> None:

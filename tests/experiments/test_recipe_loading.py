@@ -153,6 +153,7 @@ def test_repeat_span_repair_configuration_is_typed_and_bounded() -> None:
         "repair": {
             "name": "repeat_span_remask",
             "minimum_run_frames": 3,
+            "preserved_prefix_frames": 1,
             "sampling_steps": 4,
             "schedule": "linear",
         },
@@ -165,6 +166,7 @@ def test_repeat_span_repair_configuration_is_typed_and_bounded() -> None:
     assert repair is not None
     assert repair.name == "repeat_span_remask"
     assert repair.minimum_run_frames == 3
+    assert repair.preserved_prefix_frames == 1
     assert repair.sampling_steps == 4
     assert repair.schedule == "linear"
     assert repair.parameters == {}
@@ -174,6 +176,7 @@ def test_repeat_span_repair_configuration_is_typed_and_bounded() -> None:
     ("repair_update", "retry_update"),
     (
         ({"minimum_run_frames": 1}, {}),
+        ({"preserved_prefix_frames": 3}, {}),
         ({"sampling_steps": 0}, {}),
         ({}, {"maximum_retries": 2}),
     ),

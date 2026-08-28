@@ -163,9 +163,16 @@ class CandidateSelectionRecipe(StrictRecipeModel):
 class AdaptiveRepairRecipe(StrictRecipeModel):
     name: NonEmptyString
     minimum_run_frames: int = Field(gt=1)
+    preserved_prefix_frames: int = Field(default=0, ge=0)
     sampling_steps: int = Field(gt=0)
     schedule: NonEmptyString
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def preserved_prefix_leaves_repairable_frames(self) -> AdaptiveRepairRecipe:
+        if self.preserved_prefix_frames >= self.minimum_run_frames:
+            raise ValueError("preserved_prefix_frames must be smaller than minimum_run_frames")
+        return self
 
 
 class AdaptiveSamplingRecipe(StrictRecipeModel):
