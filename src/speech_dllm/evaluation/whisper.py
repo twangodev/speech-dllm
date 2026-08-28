@@ -52,7 +52,7 @@ class WhisperLargeV3Transcriber:
         )
         model: Any = WhisperForConditionalGeneration.from_pretrained(
             self.model_directory,
-            torch_dtype=dtype,
+            dtype=dtype,
             low_cpu_mem_usage=True,
             use_safetensors=True,
             local_files_only=True,
@@ -72,6 +72,7 @@ class WhisperLargeV3Transcriber:
             self._model_digest = whisper_snapshot_digest(self.model_directory)
         return SpeechEvaluationScoringProfile(
             transcriber_name="whisper-large-v3",
+            transcriber_implementation_identity="speech-dllm-whisper-attention-mask-v1",
             transcriber_model_directory=self.model_directory,
             transcriber_model_digest=self._model_digest,
             transcription_dtype="float16" if self.dtype is torch.float16 else "float32",
@@ -106,13 +107,17 @@ class WhisperLargeV3Transcriber:
         for offset in range(0, len(resolved_paths), batch_size):
             batch_paths = resolved_paths[offset : offset + batch_size]
             waveforms = [_load_16khz_audio(path) for path in batch_paths]
-            features = self.processor(
+            processed = self.processor(
                 waveforms,
                 sampling_rate=16_000,
                 return_tensors="pt",
-            ).input_features.to(device=self.device, dtype=self.dtype)
+                return_attention_mask=True,
+            )
+            features = processed.input_features.to(device=self.device, dtype=self.dtype)
+            attention_mask = processed.attention_mask.to(device=self.device)
             predicted_ids = self.model.generate(
                 features,
+                attention_mask=attention_mask,
                 forced_decoder_ids=forced_decoder_ids,
             )
             transcripts.extend(self.processor.batch_decode(predicted_ids, skip_special_tokens=True))

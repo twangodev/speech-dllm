@@ -33,6 +33,7 @@ class RecordingTranscriber:
 def _profile(*, verification_pass_count: int = 2) -> SpeechEvaluationScoringProfile:
     return SpeechEvaluationScoringProfile(
         transcriber_name="whisper-large-v3",
+        transcriber_implementation_identity="fixture-whisper-v1",
         transcriber_model_directory=Path("/models/whisper-large-v3"),
         transcriber_model_digest="1" * 64,
         transcription_dtype="float32",

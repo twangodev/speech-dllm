@@ -17,6 +17,7 @@ class SpeechEvaluationScoringProfile(BaseModel):
 
     schema_version: Literal[1] = 1
     transcriber_name: str = Field(min_length=1)
+    transcriber_implementation_identity: str = Field(min_length=1)
     transcriber_model_directory: Path
     transcriber_model_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     transcription_dtype: Literal["float16", "float32"]

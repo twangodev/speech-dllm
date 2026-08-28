@@ -20,6 +20,7 @@ from speech_dllm.evaluation import (
 
 SCORING_PROFILE = SpeechEvaluationScoringProfile(
     transcriber_name="fixture-transcriber",
+    transcriber_implementation_identity="fixture-transcriber-v1",
     transcriber_model_directory=Path("/fixture/transcriber"),
     transcriber_model_digest="1" * 64,
     transcription_dtype="float32",
