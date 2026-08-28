@@ -35,6 +35,10 @@ from speech_dllm.evaluation.artifacts import (
     RepeatSpanEvidence,
     RepeatSpanRepairArtifact,
 )
+from speech_dllm.evaluation.clustered_bootstrap import (
+    ClusteredSpeechBootstrapReport,
+    bootstrap_paired_speech_evaluations,
+)
 from speech_dllm.evaluation.evaluation_run import SpeechEvaluationRun
 from speech_dllm.evaluation.evaluator import ArtifactEvaluator, EvaluationSuite
 from speech_dllm.evaluation.keyed_benchmark import (
@@ -139,6 +143,7 @@ __all__ = [
     "ArtifactStatus",
     "BenchmarkAudioExport",
     "BlindedListeningTestExport",
+    "ClusteredSpeechBootstrapReport",
     "ConfidenceCalibration",
     "ConfidenceCalibrationAccumulator",
     "ConfidenceCalibrationBin",
@@ -195,6 +200,7 @@ __all__ = [
     "analyze_adaptive_retry",
     "analyze_sampling_traces",
     "assess_reference_pacing",
+    "bootstrap_paired_speech_evaluations",
     "compare_speech_evaluation_runs",
     "export_benchmark_audio",
     "export_blinded_listening_test",

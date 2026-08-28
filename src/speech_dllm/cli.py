@@ -60,6 +60,7 @@ from speech_dllm.evaluation import (
     analyze_adaptive_retry,
     analyze_sampling_traces,
     assess_reference_pacing,
+    bootstrap_paired_speech_evaluations,
     compare_speech_evaluation_runs,
     export_benchmark_audio,
     export_blinded_listening_test,
@@ -1162,6 +1163,53 @@ def compare_evaluations(
     console.print_json(json.dumps(verdict.model_dump(mode="json")))
     if not verdict.passed and not report_only:
         raise typer.Exit(1)
+
+
+@app.command("bootstrap-evaluations")
+def bootstrap_evaluations(
+    candidate_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Candidate evaluation directory containing paired records.",
+        ),
+    ],
+    baseline_directory: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            readable=True,
+            help="Matched baseline evaluation directory.",
+        ),
+    ],
+    bootstrap_replicates: Annotated[
+        int,
+        typer.Option("--replicates", min=1, help="Number of case-clustered resamples."),
+    ] = 50_000,
+    bootstrap_seed: Annotated[
+        int,
+        typer.Option(min=0, help="Deterministic bootstrap sampling seed."),
+    ] = 42,
+    attest_legacy_scoring_match: Annotated[
+        bool,
+        typer.Option(
+            help="Declare that provenance-free runs used identical ASR scoring settings."
+        ),
+    ] = False,
+) -> None:
+    """Estimate paired uncertainty while keeping every seed of each case together."""
+
+    report = bootstrap_paired_speech_evaluations(
+        candidate_directory,
+        baseline_directory,
+        bootstrap_replicates=bootstrap_replicates,
+        bootstrap_seed=bootstrap_seed,
+        attest_legacy_scoring_match=attest_legacy_scoring_match,
+    )
+    console.print_json(json.dumps(report.model_dump(mode="json")))
 
 
 @app.command("export-benchmark-audio")
