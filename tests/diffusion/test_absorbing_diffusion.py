@@ -1,12 +1,15 @@
 from fractions import Fraction
 
+import pytest
 import torch
 
 from speech_dllm.diffusion import (
     AbsorbingMaskCorruption,
+    ContiguousSpanMasking,
     InverseNoiseLevelWeighting,
     MaskedCleanTokenCrossEntropy,
     MaskedTokenReduction,
+    MixedIndependentContiguousSpanMasking,
     StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
 )
@@ -86,6 +89,73 @@ def test_absorbing_corruption_does_not_force_a_mask_after_bernoulli_sampling() -
     )
 
     assert state.noisy_tokens.unknown_position_mask.count().tolist() == [0, 0]
+
+
+def test_contiguous_span_masking_selects_one_exact_frame_interval() -> None:
+    corruptible = TokenPositionMask(torch.ones(2, 8, 2, dtype=torch.bool))
+
+    selected = ContiguousSpanMasking().select(
+        corruptible,
+        torch.tensor([0.5, 0.25]),
+        generator=torch.Generator().manual_seed(11),
+    )
+
+    assert selected.count().tolist() == [8, 4]
+    assert torch.equal(selected.values[..., 0], selected.values[..., 1])
+    for example, expected_frame_count in zip(selected.values[..., 0], (4, 2), strict=True):
+        selected_indices = example.nonzero().flatten()
+        assert selected_indices.numel() == expected_frame_count
+        assert torch.equal(
+            selected_indices,
+            torch.arange(selected_indices[0], selected_indices[-1] + 1),
+        )
+
+
+def test_contiguous_span_masking_never_selects_ineligible_tokens() -> None:
+    corruptible = TokenPositionMask(
+        torch.tensor(
+            [
+                [
+                    [False, False],
+                    [True, False],
+                    [True, True],
+                    [True, True],
+                    [True, False],
+                    [False, False],
+                ]
+            ]
+        )
+    )
+
+    selected = ContiguousSpanMasking().select(
+        corruptible,
+        torch.ones(1),
+        generator=torch.Generator().manual_seed(3),
+    )
+
+    assert torch.equal(selected.values, corruptible.values)
+
+
+def test_mixed_masking_can_apply_span_geometry_to_every_example() -> None:
+    corruptible = TokenPositionMask(torch.ones(8, 10, 1, dtype=torch.bool))
+
+    selected = MixedIndependentContiguousSpanMasking(span_probability=1).select(
+        corruptible,
+        torch.full((8,), 0.4),
+        generator=torch.Generator().manual_seed(5),
+    )
+
+    assert selected.count().tolist() == [4] * 8
+    for example in selected.values[..., 0]:
+        transitions = example[1:].to(torch.int8) - example[:-1].to(torch.int8)
+        assert int((transitions == 1).sum()) <= 1
+        assert int((transitions == -1).sum()) <= 1
+
+
+@pytest.mark.parametrize("span_probability", (0.0, -0.1, 1.1))
+def test_mixed_masking_rejects_invalid_span_probability(span_probability: float) -> None:
+    with pytest.raises(ValueError, match="span_probability"):
+        MixedIndependentContiguousSpanMasking(span_probability)
 
 
 def test_inverse_noise_weighting_is_clamped_at_zero() -> None:

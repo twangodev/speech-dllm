@@ -81,6 +81,10 @@ def _recipe_incompatibilities(recipe: ExperimentRecipe) -> list[str]:
         (recipe.model.attention == "bidirectional", "model.attention must be 'bidirectional'"),
         (recipe.diffusion.process == "absorbing_mask", "diffusion.process is unsupported"),
         (
+            recipe.diffusion.corruption_geometry.name == "independent_token",
+            "diffusion.corruption_geometry is unsupported",
+        ),
+        (
             recipe.diffusion.timestep_distribution == "uniform",
             "diffusion.timestep_distribution is unsupported",
         ),

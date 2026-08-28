@@ -1,22 +1,25 @@
-"""Independent absorbing-mask corruption over eligible speech-token positions."""
+"""Absorbing-mask corruption over eligible speech-token positions."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeVar
 
 import torch
 from torch import Generator, Tensor
 
+from speech_dllm.contracts.corruption_masking import CorruptionMasking
+from speech_dllm.diffusion.corruption_masking import IndependentTokenMasking
 from speech_dllm.domain.denoising import DenoisingProblem, DenoisingState
-from speech_dllm.domain.token_position_mask import TokenPositionMask
 
 ConditioningT = TypeVar("ConditioningT")
 
 
 @dataclass(frozen=True, slots=True)
 class AbsorbingMaskCorruption:
-    """Mask each corruptible token independently with probability ``t``."""
+    """Replace positions selected by a configurable mask geometry."""
+
+    masking: CorruptionMasking = field(default_factory=IndependentTokenMasking)
 
     def corrupt(
         self,
@@ -37,17 +40,14 @@ class AbsorbingMaskCorruption:
         if bool(torch.any((noise_levels < 0) | (noise_levels > 1)).item()):
             raise ValueError("noise_levels must lie in [0, 1]")
 
-        random_values = torch.rand(
-            problem.corruptible_positions.shape,
-            device=clean.tokens.device,
-            dtype=noise_levels.dtype,
+        unknown = self.masking.select(
+            problem.corruptible_positions,
+            noise_levels,
             generator=generator,
         )
-        mask_probabilities = noise_levels[:, None, None]
-        unknown = problem.corruptible_positions.values & (random_values < mask_probabilities)
 
         return DenoisingState(
-            noisy_tokens=clean.corrupt(TokenPositionMask(unknown)),
+            noisy_tokens=clean.corrupt(unknown),
             noise_levels=noise_levels,
             iteration=0,
         )

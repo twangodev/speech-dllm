@@ -1,6 +1,7 @@
 """Stable structural interfaces between the research framework subsystems."""
 
 from speech_dllm.contracts.conditioning_encoder import ConditioningEncoder
+from speech_dllm.contracts.corruption_masking import CorruptionMasking
 from speech_dllm.contracts.corruption_process import CorruptionProcess
 from speech_dllm.contracts.denoising_objective import DenoisingObjective
 from speech_dllm.contracts.noise_level_distribution import NoiseLevelDistribution
@@ -13,6 +14,7 @@ from speech_dllm.contracts.waveform_renderer import WaveformRenderer
 
 __all__ = [
     "ConditioningEncoder",
+    "CorruptionMasking",
     "CorruptionProcess",
     "DenoisingObjective",
     "NoiseLevelDistribution",

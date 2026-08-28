@@ -91,11 +91,29 @@ class ModelRecipe(StrictRecipeModel):
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+class IndependentCorruptionGeometryRecipe(StrictRecipeModel):
+    name: Literal["independent_token"] = "independent_token"
+
+
+class MixedContiguousSpanCorruptionGeometryRecipe(StrictRecipeModel):
+    name: Literal["mixed_contiguous_span"] = "mixed_contiguous_span"
+    span_probability: float = Field(gt=0, le=1, allow_inf_nan=False)
+
+
+CorruptionGeometryRecipe = Annotated[
+    IndependentCorruptionGeometryRecipe | MixedContiguousSpanCorruptionGeometryRecipe,
+    Field(discriminator="name"),
+]
+
+
 class DiffusionRecipe(StrictRecipeModel):
     process: NonEmptyString
     timestep_distribution: NonEmptyString
     objective: NonEmptyString
     weighting: NonEmptyString
+    corruption_geometry: CorruptionGeometryRecipe = Field(
+        default_factory=IndependentCorruptionGeometryRecipe
+    )
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 
 

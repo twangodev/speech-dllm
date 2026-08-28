@@ -43,6 +43,7 @@ from speech_dllm.data import (
 from speech_dllm.diffusion import (
     AbsorbingMaskCorruption,
     MaskedCleanTokenCrossEntropy,
+    MixedIndependentContiguousSpanMasking,
     StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
 )
@@ -55,6 +56,10 @@ from speech_dllm.experiments import (
     UpstreamState,
     capture_git_state,
     with_max_steps,
+)
+from speech_dllm.experiments.experiment_recipe import (
+    CorruptionGeometryRecipe,
+    IndependentCorruptionGeometryRecipe,
 )
 from speech_dllm.experiments.provenance import sha256_file
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
@@ -273,7 +278,7 @@ def run_cosyvoice3_training(
                 noise_level_distribution=_noise_level_distribution(
                     recipe.diffusion.timestep_distribution
                 ),
-                corruption_process=AbsorbingMaskCorruption(),
+                corruption_process=_corruption_process(recipe.diffusion.corruption_geometry),
                 denoiser=loaded.backend.denoiser,
                 objective=MaskedCleanTokenCrossEntropy(),
                 device=selected_device,
@@ -396,6 +401,18 @@ def _noise_level_distribution(name: str) -> NoiseLevelDistribution:
     if name == "stratified_uniform":
         return StratifiedUniformNoiseLevelDistribution()
     raise ValueError(f"unsupported CosyVoice3 timestep distribution: {name!r}")
+
+
+def _corruption_process(
+    corruption_geometry: CorruptionGeometryRecipe,
+) -> AbsorbingMaskCorruption:
+    if isinstance(corruption_geometry, IndependentCorruptionGeometryRecipe):
+        return AbsorbingMaskCorruption()
+    return AbsorbingMaskCorruption(
+        masking=MixedIndependentContiguousSpanMasking(
+            corruption_geometry.span_probability
+        )
+    )
 
 
 def _seed_everything(seed: int) -> None:
