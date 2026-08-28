@@ -39,6 +39,7 @@ class WandbSpeechEvaluationObserver:
         manifest_digest: str,
         checkpoint_digest: str,
         checkpoint_step: int | None,
+        scoring_profile_digest: str,
         seeds: Sequence[int],
         output_directory: str | Path,
         include_sample_table: bool = False,
@@ -55,6 +56,7 @@ class WandbSpeechEvaluationObserver:
             "manifest_digest": manifest_digest,
             "checkpoint_digest": checkpoint_digest,
             "generation_mode": generation_mode,
+            "scoring_profile_digest": scoring_profile_digest,
             "seeds": list(seeds),
         }
         identity_json = json.dumps(identity_payload, sort_keys=True, separators=(",", ":"))

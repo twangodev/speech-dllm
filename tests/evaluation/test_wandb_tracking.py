@@ -61,6 +61,7 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
         manifest_digest="manifest-sha",
         checkpoint_digest="checkpoint-sha",
         checkpoint_step=100_000,
+        scoring_profile_digest="scoring-profile-sha",
         seeds=(7,),
         output_directory=tmp_path,
         include_sample_table=True,
@@ -142,6 +143,10 @@ def test_wandb_evaluation_observer_logs_audio_table_and_summary(
     assert fake_wandb.initialization_parameters["job_type"] == "evaluation"
     assert fake_wandb.initialization_parameters["resume"] == "allow"
     assert fake_wandb.initialization_parameters["config"]["recipe_digest"] == "ar-recipe-sha"
+    assert (
+        fake_wandb.initialization_parameters["config"]["scoring_profile_digest"]
+        == "scoring-profile-sha"
+    )
     assert fake_wandb.initialization_parameters["config"]["sampling_steps"] is None
     assert fake_wandb.table is not None
     assert len(fake_wandb.table.rows) == 1

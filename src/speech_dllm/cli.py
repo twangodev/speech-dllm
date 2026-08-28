@@ -854,6 +854,9 @@ def evaluate_speech(
         device=asr_device,
         dtype=torch.float16 if whisper_fp16 else torch.float32,
     )
+    scoring_profile = transcriber.scoring_profile(
+        batch_size=transcription_batch_size,
+    )
     similarity_scorer = (
         SeedTtsWavLmSpeakerSimilarity.load(
             checkpoint_path=speaker_verification_checkpoint,
@@ -872,6 +875,7 @@ def evaluate_speech(
             manifest_digest=manifest.digest,
             checkpoint_digest=generator.checkpoint_digest,
             checkpoint_step=generator.checkpoint_step,
+            scoring_profile_digest=scoring_profile.digest,
             seeds=selected_seeds,
             output_directory=output_directory,
             include_sample_table=wandb_audio,
@@ -885,9 +889,7 @@ def evaluate_speech(
         generator,
         transcriber,
         output_directory,
-        scoring_profile=transcriber.scoring_profile(
-            batch_size=transcription_batch_size,
-        ),
+        scoring_profile=scoring_profile,
         transcription_batch_size=transcription_batch_size,
         speaker_similarity_scorer=similarity_scorer,
         observers=(observer,) if observer is not None else (),
