@@ -50,6 +50,8 @@ class DenoisingState:
     noisy_tokens: CorruptedSpeechTokenLattice
     noise_levels: NoiseLevelTensor
     iteration: int = 0
+    corruption_group_indices: Tensor | None = None
+    corruption_group_names: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.noise_levels.is_floating_point() or self.noise_levels.ndim != 1:
@@ -64,6 +66,29 @@ class DenoisingState:
             raise ValueError("noise_levels must lie in [0, 1]")
         if self.iteration < 0:
             raise ValueError("iteration cannot be negative")
+        if self.corruption_group_indices is None:
+            if self.corruption_group_names:
+                raise ValueError("corruption group names require group indices")
+            return
+        if self.corruption_group_indices.dtype is not torch.int64:
+            raise TypeError("corruption group indices must use torch.int64")
+        if self.corruption_group_indices.shape != (self.noisy_tokens.batch_size,):
+            raise ValueError("corruption group indices must contain one value per example")
+        if self.corruption_group_indices.device != self.noisy_tokens.tokens.device:
+            raise ValueError("corruption group indices and noisy tokens must share a device")
+        if not self.corruption_group_names:
+            raise ValueError("corruption group indices require named groups")
+        if any(not name for name in self.corruption_group_names):
+            raise ValueError("corruption group names must be non-empty")
+        if len(self.corruption_group_names) != len(set(self.corruption_group_names)):
+            raise ValueError("corruption group names must be unique")
+        if bool(
+            torch.any(
+                (self.corruption_group_indices < 0)
+                | (self.corruption_group_indices >= len(self.corruption_group_names))
+            ).item()
+        ):
+            raise ValueError("corruption group indices reference an unknown group")
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +138,8 @@ class DenoisingLoss:
     mean_loss_per_target_token: Tensor
     selected_token_count: int
     per_codebook_loss: tuple[Tensor, ...]
+    weighted_loss_per_example: Tensor
+    loss_per_target_token_per_example: Tensor
 
     def __post_init__(self) -> None:
         if self.loss.ndim != 0:
@@ -123,3 +150,7 @@ class DenoisingLoss:
             raise ValueError("selected_token_count cannot be negative")
         if any(loss.ndim != 0 for loss in self.per_codebook_loss):
             raise ValueError("Every per-codebook loss must be scalar")
+        if self.weighted_loss_per_example.ndim != 1:
+            raise ValueError("weighted_loss_per_example must have shape [batch]")
+        if self.loss_per_target_token_per_example.shape != self.weighted_loss_per_example.shape:
+            raise ValueError("per-example loss diagnostics must share shape [batch]")

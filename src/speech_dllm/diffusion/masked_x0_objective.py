@@ -62,9 +62,9 @@ class MaskedCleanTokenCrossEntropy:
             weighted = token_losses * example_weights[:, None]
             per_codebook_losses.append(self._reduce(weighted, selected))
             codebook_numerators.append(weighted.masked_select(selected).sum())
-            weighted_losses_per_example = weighted_losses_per_example + (
-                weighted * selected
-            ).sum(dim=1)
+            weighted_losses_per_example = weighted_losses_per_example + (weighted * selected).sum(
+                dim=1
+            )
 
         if self.reduction is MaskedTokenReduction.MEAN_OVER_SELECTED_TOKENS:
             numerator = torch.stack(codebook_numerators).sum()
@@ -72,20 +72,20 @@ class MaskedCleanTokenCrossEntropy:
         else:
             total = weighted_losses_per_example.mean()
 
-        target_token_counts = (
-            target.valid_token_positions.values.flatten(start_dim=1).sum(dim=1)
-        )
-        loss_per_target_token = torch.where(
+        target_token_counts = target.valid_token_positions.values.flatten(start_dim=1).sum(dim=1)
+        loss_per_target_token_per_example = torch.where(
             target_token_counts > 0,
             weighted_losses_per_example / target_token_counts.clamp_min(1),
             torch.zeros_like(weighted_losses_per_example),
-        ).mean()
+        )
 
         return DenoisingLoss(
             loss=total,
-            mean_loss_per_target_token=loss_per_target_token,
+            mean_loss_per_target_token=loss_per_target_token_per_example.mean(),
             selected_token_count=selected_token_count,
             per_codebook_loss=tuple(per_codebook_losses),
+            weighted_loss_per_example=weighted_losses_per_example,
+            loss_per_target_token_per_example=loss_per_target_token_per_example,
         )
 
     def _reduce(self, weighted_losses: Tensor, selected: Tensor) -> Tensor:

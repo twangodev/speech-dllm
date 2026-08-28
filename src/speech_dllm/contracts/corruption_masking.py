@@ -6,6 +6,7 @@ from typing import Protocol
 
 from torch import Generator, Tensor
 
+from speech_dllm.domain.corruption import CorruptionMaskSelection
 from speech_dllm.domain.token_position_mask import TokenPositionMask
 
 
@@ -18,4 +19,4 @@ class CorruptionMasking(Protocol):
         noise_levels: Tensor,
         *,
         generator: Generator | None = None,
-    ) -> TokenPositionMask: ...
+    ) -> CorruptionMaskSelection: ...

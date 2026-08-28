@@ -2,6 +2,7 @@
 
 from speech_dllm.domain.backend_capabilities import BackendCapabilities
 from speech_dllm.domain.codebook_spec import CodebookRole, CodebookSpec
+from speech_dllm.domain.corruption import CorruptionMaskSelection
 from speech_dllm.domain.denoising import (
     CleanTokenDistribution,
     DenoisingLoss,
@@ -32,6 +33,7 @@ __all__ = [
     "CodebookSpec",
     "CodecCompleteSpeechTokenLattice",
     "CorruptedSpeechTokenLattice",
+    "CorruptionMaskSelection",
     "DenoisingLoss",
     "DenoisingProblem",
     "DenoisingState",

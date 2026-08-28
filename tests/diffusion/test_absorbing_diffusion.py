@@ -5,10 +5,12 @@ import torch
 
 from speech_dllm.diffusion import (
     AbsorbingMaskCorruption,
+    BoundedSpanEnrichedMasking,
     ContiguousSpanMasking,
     InverseNoiseLevelWeighting,
     MaskedCleanTokenCrossEntropy,
     MaskedTokenReduction,
+    MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
     StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
@@ -78,6 +80,9 @@ def test_absorbing_corruption_preserves_fixed_positions() -> None:
     assert torch.equal(state.noisy_tokens.tokens[:, 0], problem.clean_tokens.tokens[:, 0])
     assert torch.all(state.noisy_tokens.unknown_positions[:, 1:])
     assert torch.all(state.noisy_tokens.tokens[:, 1:] == 9)
+    assert state.corruption_group_names == ("independent_token",)
+    assert state.corruption_group_indices is not None
+    assert state.corruption_group_indices.tolist() == [0, 0]
 
 
 def test_absorbing_corruption_does_not_force_a_mask_after_bernoulli_sampling() -> None:
@@ -100,9 +105,11 @@ def test_contiguous_span_masking_selects_one_exact_frame_interval() -> None:
         generator=torch.Generator().manual_seed(11),
     )
 
-    assert selected.count().tolist() == [8, 4]
-    assert torch.equal(selected.values[..., 0], selected.values[..., 1])
-    for example, expected_frame_count in zip(selected.values[..., 0], (4, 2), strict=True):
+    assert selected.positions.count().tolist() == [8, 4]
+    assert torch.equal(selected.positions.values[..., 0], selected.positions.values[..., 1])
+    for example, expected_frame_count in zip(
+        selected.positions.values[..., 0], (4, 2), strict=True
+    ):
         selected_indices = example.nonzero().flatten()
         assert selected_indices.numel() == expected_frame_count
         assert torch.equal(
@@ -133,7 +140,7 @@ def test_contiguous_span_masking_never_selects_ineligible_tokens() -> None:
         generator=torch.Generator().manual_seed(3),
     )
 
-    assert torch.equal(selected.values, corruptible.values)
+    assert torch.equal(selected.positions.values, corruptible.values)
 
 
 def test_mixed_masking_can_apply_span_geometry_to_every_example() -> None:
@@ -145,8 +152,10 @@ def test_mixed_masking_can_apply_span_geometry_to_every_example() -> None:
         generator=torch.Generator().manual_seed(5),
     )
 
-    assert selected.count().tolist() == [4] * 8
-    for example in selected.values[..., 0]:
+    assert selected.positions.count().tolist() == [4] * 8
+    assert selected.group_names == ("independent_token", "contiguous_span")
+    assert selected.group_indices.tolist() == [1] * 8
+    for example in selected.positions.values[..., 0]:
         transitions = example[1:].to(torch.int8) - example[:-1].to(torch.int8)
         assert int((transitions == 1).sum()) <= 1
         assert int((transitions == -1).sum()) <= 1
@@ -156,6 +165,48 @@ def test_mixed_masking_can_apply_span_geometry_to_every_example() -> None:
 def test_mixed_masking_rejects_invalid_span_probability(span_probability: float) -> None:
     with pytest.raises(ValueError, match="span_probability"):
         MixedIndependentContiguousSpanMasking(span_probability)
+
+
+def test_bounded_span_enrichment_preserves_expected_mask_rate() -> None:
+    batch_size = 4096
+    selected = BoundedSpanEnrichedMasking(maximum_span_frames=16).select(
+        TokenPositionMask(torch.ones(batch_size, 100, 1, dtype=torch.bool)),
+        torch.full((batch_size,), 0.5),
+        generator=torch.Generator().manual_seed(17),
+    )
+
+    mean_selected_frames = selected.positions.count().to(torch.float32).mean()
+    assert mean_selected_frames.item() == pytest.approx(50, abs=0.25)
+    assert selected.group_names == ("bounded_span_enriched",)
+    for example in selected.positions.values[:32, ..., 0]:
+        rolling_counts = example.to(torch.int64).unfold(0, 16, 1).sum(dim=-1)
+        assert int(rolling_counts.max()) == 16
+
+
+def test_mixed_bounded_span_masking_reports_per_example_geometry() -> None:
+    selected = MixedIndependentBoundedSpanMasking(
+        span_probability=1,
+        maximum_span_frames=8,
+    ).select(
+        TokenPositionMask(torch.ones(4, 40, 1, dtype=torch.bool)),
+        torch.full((4,), 0.5),
+        generator=torch.Generator().manual_seed(23),
+    )
+
+    assert selected.group_names == ("independent_token", "bounded_span_enriched")
+    assert selected.group_indices.tolist() == [1] * 4
+    assert selected.positions.count().to(torch.float32).mean().item() == pytest.approx(
+        20,
+        abs=4,
+    )
+
+
+@pytest.mark.parametrize("maximum_span_frames", (0, -1))
+def test_bounded_span_enrichment_requires_positive_maximum(
+    maximum_span_frames: int,
+) -> None:
+    with pytest.raises(ValueError, match="maximum_span_frames"):
+        BoundedSpanEnrichedMasking(maximum_span_frames)
 
 
 def test_inverse_noise_weighting_is_clamped_at_zero() -> None:

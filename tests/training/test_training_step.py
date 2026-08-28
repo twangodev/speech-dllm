@@ -165,3 +165,10 @@ def test_masked_training_step_integrates_with_the_real_diffusion_core() -> None:
     assert result.metrics["loss/mean_per_target_token"] == pytest.approx(
         torch.log(torch.tensor(4)).item()
     )
+    assert result.metrics["corruption/independent_token/example_count"] == 2
+    assert result.metrics["corruption/independent_token/example_fraction"] == 1
+    assert result.metrics["corruption/independent_token/loss_per_target_token"] == pytest.approx(
+        torch.log(torch.tensor(4)).item()
+    )
+    assert result.metrics["corruption/independent_token/mean_noise_level"] == 1
+    assert result.metrics["corruption/independent_token/mean_selected_tokens"] == 3

@@ -40,14 +40,16 @@ class AbsorbingMaskCorruption:
         if bool(torch.any((noise_levels < 0) | (noise_levels > 1)).item()):
             raise ValueError("noise_levels must lie in [0, 1]")
 
-        unknown = self.masking.select(
+        selection = self.masking.select(
             problem.corruptible_positions,
             noise_levels,
             generator=generator,
         )
 
         return DenoisingState(
-            noisy_tokens=clean.corrupt(unknown),
+            noisy_tokens=clean.corrupt(selection.positions),
             noise_levels=noise_levels,
             iteration=0,
+            corruption_group_indices=selection.group_indices,
+            corruption_group_names=selection.group_names,
         )

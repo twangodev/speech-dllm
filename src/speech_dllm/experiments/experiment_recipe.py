@@ -100,8 +100,16 @@ class MixedContiguousSpanCorruptionGeometryRecipe(StrictRecipeModel):
     span_probability: float = Field(gt=0, le=1, allow_inf_nan=False)
 
 
+class MixedBoundedSpanCorruptionGeometryRecipe(StrictRecipeModel):
+    name: Literal["mixed_bounded_span"] = "mixed_bounded_span"
+    span_probability: float = Field(gt=0, le=1, allow_inf_nan=False)
+    maximum_span_frames: int = Field(gt=0)
+
+
 CorruptionGeometryRecipe = Annotated[
-    IndependentCorruptionGeometryRecipe | MixedContiguousSpanCorruptionGeometryRecipe,
+    IndependentCorruptionGeometryRecipe
+    | MixedContiguousSpanCorruptionGeometryRecipe
+    | MixedBoundedSpanCorruptionGeometryRecipe,
     Field(discriminator="name"),
 ]
 

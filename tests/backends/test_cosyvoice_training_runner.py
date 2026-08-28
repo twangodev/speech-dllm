@@ -4,9 +4,12 @@ import torch
 from torch import nn
 
 from speech_dllm.backends.cosyvoice3.training_runner import (
+    _corruption_process,
     _enable_gradient_checkpointing,
 )
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
+from speech_dllm.diffusion import MixedIndependentBoundedSpanMasking
+from speech_dllm.experiments import MixedBoundedSpanCorruptionGeometryRecipe
 
 
 class CheckpointableModule(nn.Module):
@@ -34,3 +37,17 @@ def test_gradient_clipping_can_be_disabled_explicitly() -> None:
     settings = CosyVoice3TrainingSettings(max_gradient_norm=None)
 
     assert settings.max_gradient_norm is None
+
+
+def test_bounded_span_recipe_builds_the_matching_corruption_process() -> None:
+    geometry = MixedBoundedSpanCorruptionGeometryRecipe(
+        span_probability=0.25,
+        maximum_span_frames=64,
+    )
+
+    process = _corruption_process(geometry)
+
+    assert process.masking == MixedIndependentBoundedSpanMasking(
+        span_probability=0.25,
+        maximum_span_frames=64,
+    )

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
+import torch
 from torch import Generator, Tensor, device
 
 from speech_dllm.contracts.corruption_process import CorruptionProcess
@@ -64,13 +65,33 @@ class MaskedDenoisingTrainingStep(Generic[ConditioningT]):
 
         metrics = {
             "loss": _as_float(denoising_loss.loss),
-            "loss/mean_per_target_token": _as_float(
-                denoising_loss.mean_loss_per_target_token
-            ),
+            "loss/mean_per_target_token": _as_float(denoising_loss.mean_loss_per_target_token),
             "selected_tokens": float(denoising_loss.selected_token_count),
         }
         for index, codebook_loss in enumerate(denoising_loss.per_codebook_loss):
             metrics[f"loss/codebook_{index}"] = _as_float(codebook_loss)
+        group_indices = getattr(state, "corruption_group_indices", None)
+        group_names = getattr(state, "corruption_group_names", ())
+        if group_indices is not None:
+            selected_tokens_per_example = state.noisy_tokens.unknown_position_mask.count()
+            for group_index, group_name in enumerate(group_names):
+                selected_examples = group_indices == group_index
+                group_example_count = int(selected_examples.sum().item())
+                metrics[f"corruption/{group_name}/example_count"] = float(group_example_count)
+                metrics[f"corruption/{group_name}/example_fraction"] = (
+                    group_example_count / batch_size
+                )
+                if group_example_count == 0:
+                    continue
+                metrics[f"corruption/{group_name}/loss_per_target_token"] = _as_float(
+                    denoising_loss.loss_per_target_token_per_example[selected_examples].mean()
+                )
+                metrics[f"corruption/{group_name}/mean_noise_level"] = _as_float(
+                    state.noise_levels[selected_examples].mean()
+                )
+                metrics[f"corruption/{group_name}/mean_selected_tokens"] = _as_float(
+                    selected_tokens_per_example[selected_examples].to(torch.float32).mean()
+                )
         return TrainingStepResult(
             loss=denoising_loss.loss,
             metrics=metrics,

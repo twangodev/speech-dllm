@@ -2,8 +2,10 @@
 
 from speech_dllm.diffusion.absorbing_mask_process import AbsorbingMaskCorruption
 from speech_dllm.diffusion.corruption_masking import (
+    BoundedSpanEnrichedMasking,
     ContiguousSpanMasking,
     IndependentTokenMasking,
+    MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
 )
 from speech_dllm.diffusion.loss_weighting import (
@@ -22,11 +24,13 @@ from speech_dllm.diffusion.timestep_distributions import (
 
 __all__ = [
     "AbsorbingMaskCorruption",
+    "BoundedSpanEnrichedMasking",
     "ContiguousSpanMasking",
     "IndependentTokenMasking",
     "InverseNoiseLevelWeighting",
     "MaskedCleanTokenCrossEntropy",
     "MaskedTokenReduction",
+    "MixedIndependentBoundedSpanMasking",
     "MixedIndependentContiguousSpanMasking",
     "NoiseLevelLossWeighting",
     "StratifiedUniformNoiseLevelDistribution",

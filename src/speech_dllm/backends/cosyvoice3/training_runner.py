@@ -43,12 +43,16 @@ from speech_dllm.data import (
 from speech_dllm.diffusion import (
     AbsorbingMaskCorruption,
     MaskedCleanTokenCrossEntropy,
+    MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
     StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
 )
 from speech_dllm.experiments import (
     ArtifactIdentity,
+    CorruptionGeometryRecipe,
+    IndependentCorruptionGeometryRecipe,
+    MixedContiguousSpanCorruptionGeometryRecipe,
     ProvenanceRecord,
     ResolvedRecipe,
     RunDirectory,
@@ -56,10 +60,6 @@ from speech_dllm.experiments import (
     UpstreamState,
     capture_git_state,
     with_max_steps,
-)
-from speech_dllm.experiments.experiment_recipe import (
-    CorruptionGeometryRecipe,
-    IndependentCorruptionGeometryRecipe,
 )
 from speech_dllm.experiments.provenance import sha256_file
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
@@ -265,9 +265,7 @@ def run_cosyvoice3_training(
                 ),
                 local_convolution_kernel_size=local_convolution.kernel_size,
                 local_convolution_dropout=local_convolution.dropout,
-                local_convolution_initialize_as_identity=(
-                    local_convolution.initialize_as_identity
-                ),
+                local_convolution_initialize_as_identity=(local_convolution.initialize_as_identity),
             ),
             device=selected_device,
             parameter_dtype=settings.parameter_dtype,
@@ -454,9 +452,14 @@ def _corruption_process(
 ) -> AbsorbingMaskCorruption:
     if isinstance(corruption_geometry, IndependentCorruptionGeometryRecipe):
         return AbsorbingMaskCorruption()
+    if isinstance(corruption_geometry, MixedContiguousSpanCorruptionGeometryRecipe):
+        return AbsorbingMaskCorruption(
+            masking=MixedIndependentContiguousSpanMasking(corruption_geometry.span_probability)
+        )
     return AbsorbingMaskCorruption(
-        masking=MixedIndependentContiguousSpanMasking(
-            corruption_geometry.span_probability
+        masking=MixedIndependentBoundedSpanMasking(
+            span_probability=corruption_geometry.span_probability,
+            maximum_span_frames=corruption_geometry.maximum_span_frames,
         )
     )
 
