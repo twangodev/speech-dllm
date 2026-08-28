@@ -1,0 +1,16 @@
+extends: adaptive_repeat_span_repair_hard_q90.yaml
+
+experiment:
+  name: delta-cosyvoice3-repeat-span-repair-hard-q90-anchor1-step4
+  seed: 42
+  description: Four-step repeat repair that preserves one anchor frame per detected span
+  tags: [calibration, delta-tts, targeted-repair, anchor-preserving, step-ablation]
+
+sampling:
+  adaptive:
+    repair:
+      preserved_prefix_frames: 1
+
+extensions:
+  adaptive_retry:
+    repair_ablation: anchor1-step4

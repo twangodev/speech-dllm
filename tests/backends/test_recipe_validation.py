@@ -19,6 +19,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/papers/llada_tts/cosyvoice3_controlled.yaml",
         "recipes/calibration/delta_tts/adaptive_retry_10pct.yaml",
         "recipes/calibration/delta_tts/adaptive_repeat_span_repair_hard_q90.yaml",
+        "recipes/calibration/delta_tts/adaptive_repeat_span_repair_hard_q90_anchor1_step4.yaml",
+        "recipes/calibration/delta_tts/adaptive_repeat_span_repair_hard_q90_anchor1_step8.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_stratified_timestep.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_unclipped_prompt_ratio.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
@@ -149,6 +151,31 @@ def test_cosyvoice_targeted_repair_recipe_pins_hard_set_q90_policy() -> None:
     assert adaptive.selection.minimum_risk_improvement == 0.005
     assert adaptive.repair == repeat_span_repair_recipe()
     assert adaptive.rendering_scope == "all_attempts"
+
+
+def test_cosyvoice_anchor_preserving_recipes_isolate_repair_step_count() -> None:
+    step4 = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/"
+        "adaptive_repeat_span_repair_hard_q90_anchor1_step4.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+    step8 = load_recipe(
+        REPOSITORY_ROOT / "recipes/calibration/delta_tts/"
+        "adaptive_repeat_span_repair_hard_q90_anchor1_step8.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    step4_adaptive = step4.recipe.sampling.adaptive
+    step8_adaptive = step8.recipe.sampling.adaptive
+    assert step4_adaptive is not None and step4_adaptive.repair is not None
+    assert step8_adaptive is not None and step8_adaptive.repair is not None
+    assert step4_adaptive.retry == step8_adaptive.retry
+    assert step4_adaptive.selection == step8_adaptive.selection
+    assert step4_adaptive.rendering_scope == step8_adaptive.rendering_scope == "all_attempts"
+    assert step4_adaptive.repair.preserved_prefix_frames == 1
+    assert step8_adaptive.repair.preserved_prefix_frames == 1
+    assert step4_adaptive.repair.sampling_steps == 4
+    assert step8_adaptive.repair.sampling_steps == 8
 
 
 @pytest.mark.parametrize(
