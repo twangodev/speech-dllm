@@ -23,6 +23,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/calibration/delta_tts/adaptive_repeat_span_repair_hard_q90_anchor1_step8.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_stratified_timestep.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_unclipped_prompt_ratio.yaml",
+        "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
     ),
 )
@@ -176,6 +177,25 @@ def test_cosyvoice_anchor_preserving_recipes_isolate_repair_step_count() -> None
     assert step8_adaptive.repair.preserved_prefix_frames == 1
     assert step4_adaptive.repair.sampling_steps == 4
     assert step8_adaptive.repair.sampling_steps == 8
+
+
+def test_cosyvoice_span_continuation_recipe_isolates_corruption_geometry() -> None:
+    baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    continuation = load_recipe(
+        REPOSITORY_ROOT
+        / "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    baseline_recipe = baseline.recipe
+    continuation_recipe = continuation.recipe
+    geometry = continuation_recipe.diffusion.corruption_geometry
+    assert geometry.name == "mixed_contiguous_span"
+    assert geometry.span_probability == 0.5
+    assert continuation_recipe.model == baseline_recipe.model
+    assert continuation_recipe.data == baseline_recipe.data
+    assert continuation_recipe.optimization.learning_rate == 2.0e-5
+    assert continuation_recipe.optimization.max_steps == 110_000
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,34 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-mixed-span-continuation
+  seed: 42
+  description: Continue the 100k CosyVoice3 adaptation with mixed contiguous-span corruption
+  tags: [experimental, delta-tts, span-corruption, continued-training]
+
+diffusion:
+  corruption_geometry:
+    name: mixed_contiguous_span
+    span_probability: 0.5
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 0
+  max_steps: 110000
+  parameters:
+    checkpoint_every_steps: 1000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-corruption-geometry
+    job_type: continued-training
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Half of training examples use one contiguous masked span at the sampled noise level.
+      - Training warm-starts the 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - The continuation uses a reduced learning rate for 10k additional updates.
