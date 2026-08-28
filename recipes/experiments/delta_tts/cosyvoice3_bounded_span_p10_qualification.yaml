@@ -1,0 +1,36 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-bounded-span-p10-qualification
+  seed: 42
+  description: Qualify a ten-percent bounded-span enrichment from the 100k adaptation
+  tags: [experimental, delta-tts, bounded-span, qualification]
+
+diffusion:
+  corruption_geometry:
+    name: mixed_bounded_span
+    span_probability: 0.1
+    maximum_span_frames: 64
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 0
+  max_steps: 101000
+  parameters:
+    checkpoint_every_steps: 1000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-bounded-span-qualification
+    job_type: continued-training
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - Ten percent of examples force one contiguous span of at most 64 frames.
+      - Positions outside the forced span retain calibrated independent masking so the expected mask rate remains the sampled noise level.
+      - Training warm-starts the 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - This qualification runs for one thousand additional updates at a reduced learning rate.

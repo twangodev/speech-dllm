@@ -24,6 +24,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/calibration/delta_tts/cosyvoice3_stratified_timestep.yaml",
         "recipes/calibration/delta_tts/cosyvoice3_unclipped_prompt_ratio.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
+        "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p10_qualification.yaml",
+        "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p25_qualification.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
     ),
 )
@@ -182,8 +184,7 @@ def test_cosyvoice_anchor_preserving_recipes_isolate_repair_step_count() -> None
 def test_cosyvoice_span_continuation_recipe_isolates_corruption_geometry() -> None:
     baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
     continuation = load_recipe(
-        REPOSITORY_ROOT
-        / "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
         validators=(RegisteredBackendRecipeValidator(),),
     )
 
@@ -196,6 +197,30 @@ def test_cosyvoice_span_continuation_recipe_isolates_corruption_geometry() -> No
     assert continuation_recipe.data == baseline_recipe.data
     assert continuation_recipe.optimization.learning_rate == 2.0e-5
     assert continuation_recipe.optimization.max_steps == 110_000
+
+
+def test_cosyvoice_bounded_span_qualification_recipes_isolate_mixture_rate() -> None:
+    p10 = load_recipe(
+        REPOSITORY_ROOT
+        / "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p10_qualification.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+    p25 = load_recipe(
+        REPOSITORY_ROOT
+        / "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p25_qualification.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    p10_geometry = p10.recipe.diffusion.corruption_geometry
+    p25_geometry = p25.recipe.diffusion.corruption_geometry
+    assert p10_geometry.name == p25_geometry.name == "mixed_bounded_span"
+    assert p10_geometry.span_probability == 0.1
+    assert p25_geometry.span_probability == 0.25
+    assert p10_geometry.maximum_span_frames == p25_geometry.maximum_span_frames == 64
+    assert p10.recipe.model == p25.recipe.model
+    assert p10.recipe.data == p25.recipe.data
+    assert p10.recipe.optimization == p25.recipe.optimization
+    assert p10.recipe.optimization.max_steps == 101_000
 
 
 @pytest.mark.parametrize(

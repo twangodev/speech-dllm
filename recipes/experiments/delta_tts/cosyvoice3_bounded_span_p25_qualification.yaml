@@ -1,0 +1,17 @@
+extends: cosyvoice3_bounded_span_p10_qualification.yaml
+
+experiment:
+  name: delta-cosyvoice3-bounded-span-p25-qualification
+  description: Qualify a twenty-five-percent bounded-span enrichment from the 100k adaptation
+
+diffusion:
+  corruption_geometry:
+    span_probability: 0.25
+
+extensions:
+  reproduction:
+    declared_deviations:
+      - Twenty-five percent of examples force one contiguous span of at most 64 frames.
+      - Positions outside the forced span retain calibrated independent masking so the expected mask rate remains the sampled noise level.
+      - Training warm-starts the 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - This qualification runs for one thousand additional updates at a reduced learning rate.
