@@ -56,6 +56,7 @@ from speech_dllm.generation import (
 )
 from speech_dllm.length import PromptTextRatioLength, WeightedCharacterCount
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
+from speech_dllm.runtime import CudaProcessMemoryLimit
 from speech_dllm.sampling import (
     AdaptiveSamplingPolicy,
     IterativeMaskedSampler,
@@ -146,6 +147,9 @@ class CosyVoice3InferenceSession:
         selected_device = torch.device(device)
         if selected_device.type == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA was requested but torch.cuda.is_available() is false")
+        CudaProcessMemoryLimit.from_optimization_parameters(recipe.optimization.parameters).apply(
+            selected_device
+        )
 
         checkpoint_path = Path(checkpoint_directory).expanduser().resolve()
         if not checkpoint_path.is_dir():

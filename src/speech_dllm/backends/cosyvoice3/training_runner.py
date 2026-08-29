@@ -65,6 +65,7 @@ from speech_dllm.experiments import (
 )
 from speech_dllm.experiments.provenance import sha256_file
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
+from speech_dllm.runtime import CudaProcessMemoryLimit
 from speech_dllm.training import (
     CompositeMetricSink,
     JsonlMetricWriter,
@@ -125,15 +126,12 @@ def run_cosyvoice3_training(
     if selected_device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("CosyVoice DELTA training requires a visible CUDA device")
     torch.backends.cuda.matmul.allow_tf32 = settings.tf32
+    CudaProcessMemoryLimit(settings.maximum_vram_fraction).apply(selected_device)
     configured_device_index = cast(int | None, selected_device.index)
     selected_device_index = (
         configured_device_index
         if configured_device_index is not None
         else torch.cuda.current_device()
-    )
-    torch.cuda.set_per_process_memory_fraction(
-        settings.maximum_vram_fraction,
-        selected_device_index,
     )
     torch.cuda.reset_peak_memory_stats(selected_device_index)
     _seed_everything(recipe.experiment.seed)

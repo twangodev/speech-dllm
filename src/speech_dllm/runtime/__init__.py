@@ -1,5 +1,6 @@
 """Runtime qualification and resource-safety primitives."""
 
+from speech_dllm.runtime.cuda_memory import CudaProcessMemoryLimit
 from speech_dllm.runtime.disk_guard import (
     DiskSpaceError,
     DiskSpacePolicy,
@@ -23,6 +24,7 @@ from speech_dllm.runtime.doctor import (
 __all__ = [
     "CheckResult",
     "CheckStatus",
+    "CudaProcessMemoryLimit",
     "DiskSpaceCheck",
     "DiskSpaceError",
     "DiskSpacePolicy",
