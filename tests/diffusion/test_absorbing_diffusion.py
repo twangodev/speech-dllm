@@ -12,6 +12,7 @@ from speech_dllm.diffusion import (
     MaskedTokenReduction,
     MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
+    SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionLossWeighting,
     SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
     StratifiedUniformNoiseLevelDistribution,
@@ -340,6 +341,93 @@ def test_semantic_transition_objective_reports_boundary_diagnostics() -> None:
     assert diagnostics["semantic_steady/mean_cross_entropy"].item() == pytest.approx(
         torch.log(torch.tensor(4)).item()
     )
+
+
+def test_semantic_transition_contrastive_objective_adds_margin_without_reweighting_ce() -> None:
+    problem = make_problem()
+    logits = torch.zeros(2, 3, 4, requires_grad=True)
+    prediction = CleanTokenDistribution((logits,), problem.clean_tokens.layout)
+    base = MaskedCleanTokenCrossEntropy().compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+    objective = SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy(
+        auxiliary_weight=0.1,
+        margin=1,
+    )
+
+    loss = objective.compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+
+    diagnostics = {diagnostic.name: diagnostic.value for diagnostic in loss.diagnostics}
+    assert loss.loss.item() == pytest.approx(base.loss.item() + 0.2)
+    assert loss.mean_loss_per_target_token.item() == pytest.approx(
+        base.mean_loss_per_target_token.item() + 0.2 / 3
+    )
+    assert diagnostics["semantic_transition/selected_fraction"].item() == pytest.approx(2 / 3)
+    assert diagnostics[
+        "semantic_transition_contrastive/mean_margin_violation"
+    ].item() == pytest.approx(1)
+    assert diagnostics["semantic_transition_contrastive/active_fraction"].item() == 1
+    assert diagnostics[
+        "semantic_transition_contrastive/previous_not_below_target_fraction"
+    ].item() == 1
+    assert diagnostics[
+        "semantic_transition_contrastive/weighted_auxiliary_loss"
+    ].item() == pytest.approx(0.2)
+    loss.loss.backward()
+    assert logits.grad is not None
+    assert logits.grad.any()
+
+
+def test_semantic_transition_contrastive_objective_is_zero_above_the_margin() -> None:
+    problem = make_problem()
+    logits = torch.zeros(2, 3, 4)
+    logits.scatter_(-1, problem.clean_tokens.tokens, 2)
+    prediction = CleanTokenDistribution((logits,), problem.clean_tokens.layout)
+    base = MaskedCleanTokenCrossEntropy().compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+    contrastive = SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy(
+        auxiliary_weight=0.1,
+        margin=1,
+    ).compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+
+    assert contrastive.loss == base.loss
+    diagnostics = {diagnostic.name: diagnostic.value for diagnostic in contrastive.diagnostics}
+    assert diagnostics["semantic_transition_contrastive/active_fraction"].item() == 0
+    assert diagnostics[
+        "semantic_transition_contrastive/previous_not_below_target_fraction"
+    ].item() == 0
+
+
+@pytest.mark.parametrize(
+    ("auxiliary_weight", "margin"),
+    ((0, 1), (-1, 1), (float("inf"), 1), (0.1, 0), (0.1, float("inf"))),
+)
+def test_semantic_transition_contrastive_objective_requires_positive_finite_parameters(
+    auxiliary_weight: float,
+    margin: float,
+) -> None:
+    with pytest.raises(ValueError, match=r"auxiliary_weight|margin"):
+        SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy(
+            auxiliary_weight=auxiliary_weight,
+            margin=margin,
+        )
 
 
 @pytest.mark.parametrize("transition_multiplier", (1, 0, float("inf")))

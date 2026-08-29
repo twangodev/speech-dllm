@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from speech_dllm.contracts import DenoisingObjective
 from speech_dllm.diffusion import (
     MaskedCleanTokenCrossEntropy,
+    SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionLossWeighting,
     SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
 )
@@ -16,6 +17,9 @@ MASKED_X0_CROSS_ENTROPY = "masked_x0_cross_entropy"
 SEMANTIC_TRANSITION_WEIGHTED_MASKED_X0_CROSS_ENTROPY = (
     "semantic_transition_weighted_masked_x0_cross_entropy"
 )
+SEMANTIC_TRANSITION_CONTRASTIVE_MASKED_X0_CROSS_ENTROPY = (
+    "semantic_transition_contrastive_masked_x0_cross_entropy"
+)
 
 
 class SemanticTransitionObjectiveParameters(BaseModel):
@@ -24,6 +28,15 @@ class SemanticTransitionObjectiveParameters(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     transition_multiplier: float = Field(gt=1, allow_inf_nan=False)
+
+
+class SemanticTransitionContrastiveObjectiveParameters(BaseModel):
+    """Strict parameters for the previous-token contrastive auxiliary."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    auxiliary_weight: float = Field(gt=0, allow_inf_nan=False)
+    margin: float = Field(gt=0, allow_inf_nan=False)
 
 
 def cosyvoice3_training_objective(recipe: DiffusionRecipe) -> DenoisingObjective:
@@ -41,5 +54,13 @@ def cosyvoice3_training_objective(recipe: DiffusionRecipe) -> DenoisingObjective
             transition_weighting=SemanticTransitionLossWeighting(
                 transition_multiplier=parameters.transition_multiplier
             )
+        )
+    if recipe.objective == SEMANTIC_TRANSITION_CONTRASTIVE_MASKED_X0_CROSS_ENTROPY:
+        parameters = SemanticTransitionContrastiveObjectiveParameters.model_validate(
+            recipe.parameters
+        )
+        return SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy(
+            auxiliary_weight=parameters.auxiliary_weight,
+            margin=parameters.margin,
         )
     raise ValueError(f"unsupported CosyVoice3 diffusion objective: {recipe.objective!r}")

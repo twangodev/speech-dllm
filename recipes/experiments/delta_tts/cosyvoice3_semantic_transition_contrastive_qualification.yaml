@@ -1,0 +1,37 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-semantic-transition-contrastive-qualification
+  seed: 42
+  description: Qualify a previous-token contrastive margin without reweighting base CE
+  tags: [experimental, delta-tts, transition-contrastive, qualification]
+
+diffusion:
+  objective: semantic_transition_contrastive_masked_x0_cross_entropy
+  parameters:
+    auxiliary_weight: 0.1
+    margin: 1.0
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 0
+  max_steps: 101000
+  parameters:
+    checkpoint_every_steps: 1000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-transition-objective-qualification
+    job_type: continued-training
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - The complete masked clean-token cross-entropy remains unchanged at every selected position.
+      - At true semantic transitions, a weight-0.1 hinge auxiliary margins the clean target logit one nat above the previous clean-token logit.
+      - Corruption remains independent Bernoulli masking at the sampled noise level.
+      - Training warm-starts the 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - This qualification runs for one thousand additional updates at a reduced learning rate.

@@ -259,6 +259,28 @@ def test_cosyvoice_rejects_unknown_transition_objective_parameters() -> None:
     )
 
 
+def test_cosyvoice_transition_contrastive_qualification_preserves_base_ce() -> None:
+    baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    qualification = load_recipe(
+        REPOSITORY_ROOT
+        / "recipes/experiments/delta_tts/"
+        "cosyvoice3_semantic_transition_contrastive_qualification.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    assert qualification.recipe.diffusion.objective == (
+        "semantic_transition_contrastive_masked_x0_cross_entropy"
+    )
+    assert qualification.recipe.diffusion.parameters == {
+        "auxiliary_weight": 0.1,
+        "margin": 1.0,
+    }
+    assert qualification.recipe.diffusion.corruption_geometry.name == "independent_token"
+    assert qualification.recipe.model == baseline.recipe.model
+    assert qualification.recipe.data == baseline.recipe.data
+    assert qualification.recipe.optimization.max_steps == 101_000
+
+
 @pytest.mark.parametrize(
     ("repair_update", "expected_path"),
     (
