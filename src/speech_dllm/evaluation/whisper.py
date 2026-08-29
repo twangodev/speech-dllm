@@ -50,12 +50,10 @@ class WhisperLargeV3Transcriber:
             self.model_directory,
             local_files_only=True,
         )
-        model: Any = WhisperForConditionalGeneration.from_pretrained(
+        model: Any = _load_whisper_model(
+            WhisperForConditionalGeneration,
             self.model_directory,
-            dtype=dtype,
-            low_cpu_mem_usage=True,
-            use_safetensors=True,
-            local_files_only=True,
+            dtype,
         )
         self.model: Any = model.to(self.device)
         self.model.eval()
@@ -133,6 +131,28 @@ def _load_16khz_audio(path: Path) -> Any:
     if sample_rate_hz != 16_000:
         waveform = signal.resample(waveform, int(len(waveform) * 16_000 / sample_rate_hz))
     return waveform
+
+
+def _load_whisper_model(model_class: Any, model_directory: Path, dtype: torch.dtype) -> Any:
+    loading_options = {
+        "low_cpu_mem_usage": True,
+        "use_safetensors": True,
+        "local_files_only": True,
+    }
+    try:
+        return model_class.from_pretrained(
+            model_directory,
+            dtype=dtype,
+            **loading_options,
+        )
+    except TypeError as error:
+        if "unexpected keyword argument 'dtype'" not in str(error):
+            raise
+        return model_class.from_pretrained(
+            model_directory,
+            torch_dtype=dtype,
+            **loading_options,
+        )
 
 
 def whisper_snapshot_digest(model_directory: str | Path) -> str:
