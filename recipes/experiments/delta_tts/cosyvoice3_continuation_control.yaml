@@ -1,0 +1,29 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-continuation-control
+  seed: 42
+  description: Control one thousand resumed updates without changing the baseline objective
+  tags: [experimental, delta-tts, continuation-control, qualification]
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 0
+  max_steps: 101000
+  parameters:
+    checkpoint_every_steps: 1000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-objective-qualification-controls
+    job_type: continued-training-control
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental-control
+    declared_deviations:
+      - The model, data, corruption, and masked clean-token cross-entropy are unchanged from the 100k baseline.
+      - Training warm-starts the untouched 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - This control runs for one thousand additional updates at the same reduced learning rate as objective qualifications.

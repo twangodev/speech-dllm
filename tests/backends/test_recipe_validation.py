@@ -26,6 +26,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p10_qualification.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p25_qualification.yaml",
+        "recipes/experiments/delta_tts/cosyvoice3_continuation_control.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_predicted_run_contrastive_qualification.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_semantic_transition_x2_qualification.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
@@ -241,6 +242,22 @@ def test_cosyvoice_transition_qualification_isolates_the_training_objective() ->
     assert qualification.recipe.model == baseline.recipe.model
     assert qualification.recipe.data == baseline.recipe.data
     assert qualification.recipe.optimization.max_steps == 101_000
+
+
+def test_cosyvoice_continuation_control_changes_only_optimization_horizon() -> None:
+    baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    control = load_recipe(
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/cosyvoice3_continuation_control.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    assert control.recipe.diffusion == baseline.recipe.diffusion
+    assert control.recipe.model == baseline.recipe.model
+    assert control.recipe.data == baseline.recipe.data
+    assert control.recipe.length == baseline.recipe.length
+    assert control.recipe.optimization.learning_rate == 0.00002
+    assert control.recipe.optimization.warmup_steps == 0
+    assert control.recipe.optimization.max_steps == 101_000
 
 
 def test_cosyvoice_rejects_unknown_transition_objective_parameters() -> None:
