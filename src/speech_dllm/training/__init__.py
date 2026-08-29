@@ -3,6 +3,9 @@
 from speech_dllm.training.checkpoint_averaging import (
     CheckpointAverageResult,
     CheckpointAverageSource,
+    CheckpointCombinationResult,
+    CheckpointCombinationSource,
+    publish_affine_checkpoint_combination,
     publish_uniform_checkpoint_average,
 )
 from speech_dllm.training.checkpoints import (
@@ -43,6 +46,8 @@ __all__ = [
     "AccelerateRuntime",
     "CheckpointAverageResult",
     "CheckpointAverageSource",
+    "CheckpointCombinationResult",
+    "CheckpointCombinationSource",
     "CheckpointManifest",
     "CompositeMetricSink",
     "EmptyTrainingDataError",
@@ -66,6 +71,7 @@ __all__ = [
     "WandbUnavailableError",
     "capture_rng_state",
     "initialize_wandb_from_recipe",
+    "publish_affine_checkpoint_combination",
     "publish_uniform_checkpoint_average",
     "restore_rng_state",
 ]
