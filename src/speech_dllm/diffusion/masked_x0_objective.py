@@ -14,6 +14,7 @@ from speech_dllm.diffusion.loss_weighting import (
     InverseNoiseLevelWeighting,
     NoiseLevelLossWeighting,
 )
+from speech_dllm.diffusion.predicted_token_runs import select_wrong_predicted_token_runs
 from speech_dllm.diffusion.transition_loss_weighting import (
     SemanticTransitionLossWeighting,
     semantic_transition_partition,
@@ -150,43 +151,96 @@ class SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy:
             reduction=self.reduction,
             margin=self.margin,
         )
-        auxiliary_scale = base.loss.new_tensor(self.auxiliary_weight)
-        weighted_auxiliary_per_example = (
-            contrastive.weighted_loss_per_example * auxiliary_scale
-        )
-        combined_loss_per_target_token = (
-            base.loss_per_target_token_per_example
-            + contrastive.loss_per_target_token_per_example * auxiliary_scale
-        )
-        return DenoisingLoss(
-            loss=base.loss + contrastive.loss * auxiliary_scale,
-            mean_loss_per_target_token=combined_loss_per_target_token.mean(),
-            selected_token_count=base.selected_token_count,
-            per_codebook_loss=tuple(
-                base_loss + contrastive_loss * auxiliary_scale
-                for base_loss, contrastive_loss in zip(
-                    base.per_codebook_loss,
-                    contrastive.per_codebook_loss,
-                    strict=True,
-                )
-            ),
-            weighted_loss_per_example=(
-                base.weighted_loss_per_example + weighted_auxiliary_per_example
-            ),
-            loss_per_target_token_per_example=combined_loss_per_target_token,
-            diagnostics=(
-                *base.diagnostics,
-                *contrastive.diagnostics,
-                DenoisingLossDiagnostic(
-                    name="semantic_transition_contrastive/weighted_auxiliary_loss",
-                    value=contrastive.loss * auxiliary_scale,
-                ),
+        return _combine_base_and_contrastive_loss(
+            base,
+            contrastive,
+            auxiliary_weight=self.auxiliary_weight,
+            weighted_auxiliary_diagnostic=(
+                "semantic_transition_contrastive/weighted_auxiliary_loss"
             ),
         )
 
 
 @dataclass(frozen=True, slots=True)
-class _SemanticTransitionContrastiveLoss:
+class PredictedRunContrastiveMaskedCleanTokenCrossEntropy:
+    """Full masked-token CE plus sparse hard negatives from wrong predicted runs."""
+
+    auxiliary_weight: float
+    margin: float
+    minimum_run_length: int
+    weighting: NoiseLevelLossWeighting = field(default_factory=InverseNoiseLevelWeighting)
+    reduction: MaskedTokenReduction = MaskedTokenReduction.MEAN_OF_PER_EXAMPLE_SUMS
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.auxiliary_weight) or self.auxiliary_weight <= 0:
+            raise ValueError("auxiliary_weight must be finite and positive")
+        if not math.isfinite(self.margin) or self.margin <= 0:
+            raise ValueError("margin must be finite and positive")
+        if (
+            isinstance(self.minimum_run_length, bool)
+            or not isinstance(self.minimum_run_length, int)
+            or self.minimum_run_length < 2
+        ):
+            raise ValueError("minimum_run_length must be an integer of at least two")
+
+    def compute_loss(
+        self,
+        prediction: CleanTokenDistribution,
+        target: CleanSpeechTokenLattice,
+        prediction_positions: TokenPositionMask,
+        noise_levels: Tensor,
+    ) -> DenoisingLoss:
+        base = _compute_masked_cross_entropy(
+            prediction,
+            target,
+            prediction_positions,
+            noise_levels,
+            weighting=self.weighting,
+            reduction=self.reduction,
+        )
+        selection = select_wrong_predicted_token_runs(
+            prediction,
+            target,
+            prediction_positions,
+            minimum_run_length=self.minimum_run_length,
+        )
+        selected_run_count = int(selection.positions.values.sum().item())
+        semantic_selected_count = int(
+            prediction_positions.values[..., target.layout.semantic_codebook_indices].sum().item()
+        )
+        contrastive = _compute_contrastive_margin_loss(
+            prediction,
+            target,
+            prediction_positions,
+            noise_levels,
+            contrastive_positions=selection.positions,
+            negative_token_ids=selection.negative_token_ids,
+            weighting=self.weighting,
+            reduction=self.reduction,
+            margin=self.margin,
+            diagnostic_prefix="predicted_run_contrastive",
+            negative_label="repeated",
+            additional_diagnostics=(
+                DenoisingLossDiagnostic(
+                    name="predicted_run/selected_fraction",
+                    value=noise_levels.new_tensor(
+                        selected_run_count / semantic_selected_count
+                        if semantic_selected_count
+                        else 0
+                    ),
+                ),
+            ),
+        )
+        return _combine_base_and_contrastive_loss(
+            base,
+            contrastive,
+            auxiliary_weight=self.auxiliary_weight,
+            weighted_auxiliary_diagnostic="predicted_run_contrastive/weighted_auxiliary_loss",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _ContrastiveMarginLoss:
     loss: Tensor
     per_codebook_loss: tuple[Tensor, ...]
     weighted_loss_per_example: Tensor
@@ -203,55 +257,100 @@ def _compute_semantic_transition_contrastive_loss(
     weighting: NoiseLevelLossWeighting,
     reduction: MaskedTokenReduction,
     margin: float,
-) -> _SemanticTransitionContrastiveLoss:
+) -> _ContrastiveMarginLoss:
     partition = semantic_transition_partition(target, prediction_positions)
     transition_count = int(partition.transition_positions.values.sum().item())
     steady_count = int(partition.steady_positions.values.sum().item())
     semantic_selected_count = transition_count + steady_count
+    negative_token_ids = target.tokens.clone().long()
+    for codebook_index in target.layout.semantic_codebook_indices:
+        negative_token_ids[:, 1:, codebook_index] = target.tokens[:, :-1, codebook_index]
+    return _compute_contrastive_margin_loss(
+        prediction,
+        target,
+        prediction_positions,
+        noise_levels,
+        contrastive_positions=partition.transition_positions,
+        negative_token_ids=negative_token_ids,
+        weighting=weighting,
+        reduction=reduction,
+        margin=margin,
+        diagnostic_prefix="semantic_transition_contrastive",
+        negative_label="previous",
+        additional_diagnostics=(
+            DenoisingLossDiagnostic(
+                name="semantic_transition/selected_fraction",
+                value=noise_levels.new_tensor(
+                    transition_count / semantic_selected_count if semantic_selected_count else 0
+                ),
+            ),
+        ),
+    )
+
+
+def _compute_contrastive_margin_loss(
+    prediction: CleanTokenDistribution,
+    target: CleanSpeechTokenLattice,
+    prediction_positions: TokenPositionMask,
+    noise_levels: Tensor,
+    *,
+    contrastive_positions: TokenPositionMask,
+    negative_token_ids: Tensor,
+    weighting: NoiseLevelLossWeighting,
+    reduction: MaskedTokenReduction,
+    margin: float,
+    diagnostic_prefix: str,
+    negative_label: str,
+    additional_diagnostics: tuple[DenoisingLossDiagnostic, ...] = (),
+) -> _ContrastiveMarginLoss:
+    _validate_inputs(prediction, target, prediction_positions, noise_levels)
+    if contrastive_positions.shape != prediction_positions.shape:
+        raise ValueError("contrastive positions must match prediction positions")
+    if contrastive_positions.values.device != target.tokens.device:
+        raise ValueError("contrastive positions and targets must share a device")
+    if negative_token_ids.shape != target.tokens.shape:
+        raise ValueError("negative token IDs must match target tokens")
+    if negative_token_ids.device != target.tokens.device:
+        raise ValueError("negative token IDs and targets must share a device")
+
+    contrastive_count = int(contrastive_positions.values.sum().item())
     example_weights = weighting.weights(noise_levels)
     weighted_losses_per_example = torch.zeros_like(noise_levels)
     per_codebook_losses: list[Tensor] = []
     codebook_numerators: list[Tensor] = []
     margin_violation_sum = noise_levels.sum() * 0
     active_violation_count = 0
-    previous_not_below_target_count = 0
+    negative_not_below_target_count = 0
 
     for codebook_index, logits in enumerate(prediction.logits):
         selected = prediction_positions.values[..., codebook_index]
-        transition_positions = partition.transition_positions.values[..., codebook_index]
-        if codebook_index in target.layout.semantic_codebook_indices:
-            safe_targets = torch.where(
-                target.valid_positions,
-                target.tokens[..., codebook_index],
-                0,
-            ).long()
-            previous_targets = torch.zeros_like(safe_targets)
-            previous_targets[:, 1:] = safe_targets[:, :-1]
-            target_logits = logits.gather(-1, safe_targets.unsqueeze(-1)).squeeze(-1)
-            previous_target_logits = logits.gather(
-                -1,
-                previous_targets.unsqueeze(-1),
-            ).squeeze(-1)
-            margin_violations = functional.relu(
-                logits.new_tensor(margin) + previous_target_logits - target_logits
-            )
-            margin_violation_sum = (
-                margin_violation_sum + margin_violations.masked_select(transition_positions).sum()
-            )
-            active_violation_count += int(
-                ((margin_violations > 0) & transition_positions).sum().item()
-            )
-            previous_not_below_target_count += int(
-                ((previous_target_logits >= target_logits) & transition_positions).sum().item()
-            )
-        else:
-            margin_violations = logits.sum(dim=-1) * 0
-        weighted = margin_violations * transition_positions * example_weights[:, None]
+        selected_contrastive = contrastive_positions.values[..., codebook_index]
+        safe_targets = torch.where(
+            target.valid_positions,
+            target.tokens[..., codebook_index],
+            0,
+        ).long()
+        safe_negative_ids = torch.where(
+            target.valid_positions,
+            negative_token_ids[..., codebook_index],
+            0,
+        ).long()
+        target_logits = logits.gather(-1, safe_targets.unsqueeze(-1)).squeeze(-1)
+        negative_logits = logits.gather(-1, safe_negative_ids.unsqueeze(-1)).squeeze(-1)
+        margin_violations = functional.relu(
+            logits.new_tensor(margin) + negative_logits - target_logits
+        )
+        margin_violation_sum = (
+            margin_violation_sum + margin_violations.masked_select(selected_contrastive).sum()
+        )
+        active_violation_count += int(((margin_violations > 0) & selected_contrastive).sum().item())
+        negative_not_below_target_count += int(
+            ((negative_logits >= target_logits) & selected_contrastive).sum().item()
+        )
+        weighted = margin_violations * selected_contrastive * example_weights[:, None]
         per_codebook_losses.append(_reduce(weighted, selected, reduction))
         codebook_numerators.append(weighted.masked_select(selected).sum())
-        weighted_losses_per_example = (
-            weighted_losses_per_example + weighted.sum(dim=1)
-        )
+        weighted_losses_per_example = weighted_losses_per_example + weighted.sum(dim=1)
 
     selected_token_count = int(prediction_positions.values.sum().item())
     if reduction is MaskedTokenReduction.MEAN_OVER_SELECTED_TOKENS:
@@ -265,35 +364,71 @@ def _compute_semantic_transition_contrastive_loss(
         weighted_losses_per_example / target_token_counts.clamp_min(1),
         torch.zeros_like(weighted_losses_per_example),
     )
-    diagnostic_denominator = max(transition_count, 1)
-    return _SemanticTransitionContrastiveLoss(
+    diagnostic_denominator = max(contrastive_count, 1)
+    return _ContrastiveMarginLoss(
         loss=total,
         per_codebook_loss=tuple(per_codebook_losses),
         weighted_loss_per_example=weighted_losses_per_example,
         loss_per_target_token_per_example=loss_per_target_token_per_example,
         diagnostics=(
+            *additional_diagnostics,
             DenoisingLossDiagnostic(
-                name="semantic_transition/selected_fraction",
-                value=noise_levels.new_tensor(
-                    transition_count / semantic_selected_count if semantic_selected_count else 0
-                ),
-            ),
-            DenoisingLossDiagnostic(
-                name="semantic_transition_contrastive/mean_margin_violation",
+                name=f"{diagnostic_prefix}/mean_margin_violation",
                 value=margin_violation_sum / diagnostic_denominator,
             ),
             DenoisingLossDiagnostic(
-                name="semantic_transition_contrastive/active_fraction",
+                name=f"{diagnostic_prefix}/active_fraction",
                 value=noise_levels.new_tensor(active_violation_count / diagnostic_denominator),
             ),
             DenoisingLossDiagnostic(
-                name="semantic_transition_contrastive/previous_not_below_target_fraction",
+                name=f"{diagnostic_prefix}/{negative_label}_not_below_target_fraction",
                 value=noise_levels.new_tensor(
-                    previous_not_below_target_count / diagnostic_denominator
+                    negative_not_below_target_count / diagnostic_denominator
                 ),
             ),
         ),
     )
+
+
+def _combine_base_and_contrastive_loss(
+    base: DenoisingLoss,
+    contrastive: _ContrastiveMarginLoss,
+    *,
+    auxiliary_weight: float,
+    weighted_auxiliary_diagnostic: str,
+) -> DenoisingLoss:
+    auxiliary_scale = base.loss.new_tensor(auxiliary_weight)
+    combined_loss_per_target_token = (
+        base.loss_per_target_token_per_example
+        + contrastive.loss_per_target_token_per_example * auxiliary_scale
+    )
+    return DenoisingLoss(
+        loss=base.loss + contrastive.loss * auxiliary_scale,
+        mean_loss_per_target_token=combined_loss_per_target_token.mean(),
+        selected_token_count=base.selected_token_count,
+        per_codebook_loss=tuple(
+            base_loss + contrastive_loss * auxiliary_scale
+            for base_loss, contrastive_loss in zip(
+                base.per_codebook_loss,
+                contrastive.per_codebook_loss,
+                strict=True,
+            )
+        ),
+        weighted_loss_per_example=(
+            base.weighted_loss_per_example + contrastive.weighted_loss_per_example * auxiliary_scale
+        ),
+        loss_per_target_token_per_example=combined_loss_per_target_token,
+        diagnostics=(
+            *base.diagnostics,
+            *contrastive.diagnostics,
+            DenoisingLossDiagnostic(
+                name=weighted_auxiliary_diagnostic,
+                value=contrastive.loss * auxiliary_scale,
+            ),
+        ),
+    )
+
+
 def _compute_masked_cross_entropy(
     prediction: CleanTokenDistribution,
     target: CleanSpeechTokenLattice,

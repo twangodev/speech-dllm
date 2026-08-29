@@ -13,6 +13,7 @@ from speech_dllm.backends.cosyvoice3.training_runner import (
 from speech_dllm.backends.cosyvoice3.training_settings import CosyVoice3TrainingSettings
 from speech_dllm.diffusion import (
     MixedIndependentBoundedSpanMasking,
+    PredictedRunContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionLossWeighting,
     SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
@@ -94,4 +95,22 @@ def test_transition_contrastive_recipe_builds_the_matching_objective() -> None:
     assert objective == SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy(
         auxiliary_weight=0.1,
         margin=1,
+    )
+
+
+def test_predicted_run_contrastive_recipe_builds_the_matching_objective() -> None:
+    recipe = DiffusionRecipe(
+        process="absorbing_mask",
+        timestep_distribution="uniform",
+        objective="predicted_run_contrastive_masked_x0_cross_entropy",
+        weighting="inverse_t",
+        parameters={"auxiliary_weight": 0.1, "margin": 1.0, "minimum_run_length": 2},
+    )
+
+    objective = cosyvoice3_training_objective(recipe)
+
+    assert objective == PredictedRunContrastiveMaskedCleanTokenCrossEntropy(
+        auxiliary_weight=0.1,
+        margin=1,
+        minimum_run_length=2,
     )

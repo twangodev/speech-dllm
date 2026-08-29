@@ -12,11 +12,13 @@ from speech_dllm.diffusion import (
     MaskedTokenReduction,
     MixedIndependentBoundedSpanMasking,
     MixedIndependentContiguousSpanMasking,
+    PredictedRunContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionLossWeighting,
     SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
     StratifiedUniformNoiseLevelDistribution,
     UniformNoiseLevelDistribution,
+    select_wrong_predicted_token_runs,
 )
 from speech_dllm.domain import (
     CleanSpeechTokenLattice,
@@ -375,9 +377,10 @@ def test_semantic_transition_contrastive_objective_adds_margin_without_reweighti
         "semantic_transition_contrastive/mean_margin_violation"
     ].item() == pytest.approx(1)
     assert diagnostics["semantic_transition_contrastive/active_fraction"].item() == 1
-    assert diagnostics[
-        "semantic_transition_contrastive/previous_not_below_target_fraction"
-    ].item() == 1
+    assert (
+        diagnostics["semantic_transition_contrastive/previous_not_below_target_fraction"].item()
+        == 1
+    )
     assert diagnostics[
         "semantic_transition_contrastive/weighted_auxiliary_loss"
     ].item() == pytest.approx(0.2)
@@ -410,9 +413,10 @@ def test_semantic_transition_contrastive_objective_is_zero_above_the_margin() ->
     assert contrastive.loss == base.loss
     diagnostics = {diagnostic.name: diagnostic.value for diagnostic in contrastive.diagnostics}
     assert diagnostics["semantic_transition_contrastive/active_fraction"].item() == 0
-    assert diagnostics[
-        "semantic_transition_contrastive/previous_not_below_target_fraction"
-    ].item() == 0
+    assert (
+        diagnostics["semantic_transition_contrastive/previous_not_below_target_fraction"].item()
+        == 0
+    )
 
 
 @pytest.mark.parametrize(
@@ -427,6 +431,109 @@ def test_semantic_transition_contrastive_objective_requires_positive_finite_para
         SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy(
             auxiliary_weight=auxiliary_weight,
             margin=margin,
+        )
+
+
+def test_predicted_run_selection_mines_only_wrong_repeated_argmax_tokens() -> None:
+    layout = SpeechTokenLayout(
+        codebooks=(CodebookSpec("semantic", CodebookRole.SEMANTIC, 4, mask_token_id=9),),
+        frame_rate_hz=Fraction(25, 1),
+    )
+    target = CleanSpeechTokenLattice(
+        tokens=torch.tensor([[[0], [1], [2], [3], [0]]]),
+        valid_positions=torch.ones(1, 5, dtype=torch.bool),
+        layout=layout,
+    )
+    predicted_ids = torch.tensor([[2, 2, 2, 3, 3]])
+    logits = torch.zeros(1, 5, 4).scatter_(-1, predicted_ids.unsqueeze(-1), 2)
+    prediction = CleanTokenDistribution((logits,), layout)
+
+    selection = select_wrong_predicted_token_runs(
+        prediction,
+        target,
+        target.valid_token_positions,
+        minimum_run_length=2,
+    )
+
+    assert selection.positions.values[..., 0].tolist() == [[False, True, False, False, True]]
+    assert torch.equal(selection.negative_token_ids[..., 0], predicted_ids)
+
+
+def test_predicted_run_contrastive_objective_is_sparse_and_preserves_base_ce() -> None:
+    problem = make_problem()
+    logits = torch.zeros(2, 3, 4, requires_grad=True)
+    prediction = CleanTokenDistribution((logits,), problem.clean_tokens.layout)
+    base = MaskedCleanTokenCrossEntropy().compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+    objective = PredictedRunContrastiveMaskedCleanTokenCrossEntropy(
+        auxiliary_weight=0.1,
+        margin=1,
+        minimum_run_length=2,
+    )
+
+    loss = objective.compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+
+    diagnostics = {diagnostic.name: diagnostic.value for diagnostic in loss.diagnostics}
+    assert loss.loss.item() == pytest.approx(base.loss.item() + 0.2)
+    assert diagnostics["predicted_run/selected_fraction"].item() == pytest.approx(2 / 3)
+    assert diagnostics["predicted_run_contrastive/mean_margin_violation"].item() == 1
+    assert diagnostics["predicted_run_contrastive/active_fraction"].item() == 1
+    assert diagnostics["predicted_run_contrastive/repeated_not_below_target_fraction"].item() == 1
+    assert diagnostics["predicted_run_contrastive/weighted_auxiliary_loss"].item() == pytest.approx(
+        0.2
+    )
+    loss.loss.backward()
+    assert logits.grad is not None
+    assert logits.grad.any()
+
+
+def test_predicted_run_contrastive_objective_is_zero_without_wrong_runs() -> None:
+    problem = make_problem()
+    logits = torch.zeros(2, 3, 4)
+    logits.scatter_(-1, problem.clean_tokens.tokens, 2)
+    prediction = CleanTokenDistribution((logits,), problem.clean_tokens.layout)
+    base = MaskedCleanTokenCrossEntropy().compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+
+    contrastive = PredictedRunContrastiveMaskedCleanTokenCrossEntropy(
+        auxiliary_weight=0.1,
+        margin=1,
+        minimum_run_length=2,
+    ).compute_loss(
+        prediction,
+        problem.clean_tokens,
+        problem.clean_tokens.valid_token_positions,
+        torch.ones(2),
+    )
+
+    assert contrastive.loss == base.loss
+    diagnostics = {diagnostic.name: diagnostic.value for diagnostic in contrastive.diagnostics}
+    assert diagnostics["predicted_run/selected_fraction"].item() == 0
+    assert diagnostics["predicted_run_contrastive/active_fraction"].item() == 0
+
+
+@pytest.mark.parametrize("minimum_run_length", (True, 1, 2.5))
+def test_predicted_run_contrastive_objective_requires_an_integer_run_length(
+    minimum_run_length: int,
+) -> None:
+    with pytest.raises(ValueError, match="minimum_run_length"):
+        PredictedRunContrastiveMaskedCleanTokenCrossEntropy(
+            auxiliary_weight=0.1,
+            margin=1,
+            minimum_run_length=minimum_run_length,
         )
 
 

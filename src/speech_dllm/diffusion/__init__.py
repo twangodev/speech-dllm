@@ -16,8 +16,13 @@ from speech_dllm.diffusion.loss_weighting import (
 from speech_dllm.diffusion.masked_x0_objective import (
     MaskedCleanTokenCrossEntropy,
     MaskedTokenReduction,
+    PredictedRunContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy,
     SemanticTransitionWeightedMaskedCleanTokenCrossEntropy,
+)
+from speech_dllm.diffusion.predicted_token_runs import (
+    PredictedTokenRunSelection,
+    select_wrong_predicted_token_runs,
 )
 from speech_dllm.diffusion.timestep_distributions import (
     StratifiedUniformNoiseLevelDistribution,
@@ -41,6 +46,8 @@ __all__ = [
     "MixedIndependentBoundedSpanMasking",
     "MixedIndependentContiguousSpanMasking",
     "NoiseLevelLossWeighting",
+    "PredictedRunContrastiveMaskedCleanTokenCrossEntropy",
+    "PredictedTokenRunSelection",
     "SemanticTransitionContrastiveMaskedCleanTokenCrossEntropy",
     "SemanticTransitionLossWeighting",
     "SemanticTransitionLossWeights",
@@ -49,5 +56,6 @@ __all__ = [
     "StratifiedUniformNoiseLevelDistribution",
     "UniformLossWeighting",
     "UniformNoiseLevelDistribution",
+    "select_wrong_predicted_token_runs",
     "semantic_transition_partition",
 ]
