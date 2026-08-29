@@ -1,0 +1,39 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-predicted-run-contrastive-qualification
+  seed: 42
+  description: Qualify sparse hard negatives mined from wrong repeated predictions
+  tags: [experimental, delta-tts, predicted-run, contrastive, qualification]
+
+diffusion:
+  objective: predicted_run_contrastive_masked_x0_cross_entropy
+  parameters:
+    auxiliary_weight: 0.1
+    margin: 1.0
+    minimum_run_length: 2
+
+optimization:
+  learning_rate: 0.00002
+  warmup_steps: 0
+  max_steps: 101000
+  parameters:
+    checkpoint_every_steps: 1000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-predicted-run-objective-qualification
+    job_type: continued-training
+    checkpoint_artifacts: final
+
+extensions:
+  reproduction:
+    paper: DELTA-TTS
+    classification: experimental
+    declared_deviations:
+      - The complete masked clean-token cross-entropy remains unchanged at every selected position.
+      - A weight-0.1 hinge margins the clean target one nat above a wrong semantic argmax repeated across two consecutive masked positions.
+      - Hard-negative selection is detached and therefore changes only where auxiliary gradients are applied.
+      - Corruption remains independent Bernoulli masking at the sampled noise level.
+      - Training warm-starts the untouched 100k adaptation and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - This qualification runs for one thousand additional updates at a reduced learning rate.

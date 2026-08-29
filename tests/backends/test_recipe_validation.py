@@ -26,6 +26,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
         "recipes/experiments/delta_tts/cosyvoice3_mixed_span_continuation.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p10_qualification.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_bounded_span_p25_qualification.yaml",
+        "recipes/experiments/delta_tts/cosyvoice3_predicted_run_contrastive_qualification.yaml",
         "recipes/experiments/delta_tts/cosyvoice3_semantic_transition_x2_qualification.yaml",
         "recipes/qwen3_tts/semantic_oracle_length.yaml",
     ),
@@ -262,8 +263,7 @@ def test_cosyvoice_rejects_unknown_transition_objective_parameters() -> None:
 def test_cosyvoice_transition_contrastive_qualification_preserves_base_ce() -> None:
     baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
     qualification = load_recipe(
-        REPOSITORY_ROOT
-        / "recipes/experiments/delta_tts/"
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/"
         "cosyvoice3_semantic_transition_contrastive_qualification.yaml",
         validators=(RegisteredBackendRecipeValidator(),),
     )
@@ -279,6 +279,45 @@ def test_cosyvoice_transition_contrastive_qualification_preserves_base_ce() -> N
     assert qualification.recipe.model == baseline.recipe.model
     assert qualification.recipe.data == baseline.recipe.data
     assert qualification.recipe.optimization.max_steps == 101_000
+
+
+def test_cosyvoice_predicted_run_qualification_isolates_sparse_hard_negatives() -> None:
+    baseline = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    qualification = load_recipe(
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/"
+        "cosyvoice3_predicted_run_contrastive_qualification.yaml",
+        validators=(RegisteredBackendRecipeValidator(),),
+    )
+
+    assert qualification.recipe.diffusion.objective == (
+        "predicted_run_contrastive_masked_x0_cross_entropy"
+    )
+    assert qualification.recipe.diffusion.parameters == {
+        "auxiliary_weight": 0.1,
+        "margin": 1.0,
+        "minimum_run_length": 2,
+    }
+    assert qualification.recipe.diffusion.corruption_geometry.name == "independent_token"
+    assert qualification.recipe.model == baseline.recipe.model
+    assert qualification.recipe.data == baseline.recipe.data
+    assert qualification.recipe.optimization.max_steps == 101_000
+
+
+def test_cosyvoice_rejects_unknown_predicted_run_objective_parameters() -> None:
+    resolved = load_recipe(
+        REPOSITORY_ROOT / "recipes/experiments/delta_tts/"
+        "cosyvoice3_predicted_run_contrastive_qualification.yaml"
+    )
+    diffusion = resolved.recipe.diffusion.model_copy(
+        update={"parameters": {**resolved.recipe.diffusion.parameters, "surprise": True}}
+    )
+    recipe = resolved.recipe.model_copy(update={"diffusion": diffusion})
+
+    issues = RegisteredBackendRecipeValidator().validate_recipe(recipe)
+
+    assert any(
+        issue.path == "diffusion.objective" and "surprise" in issue.message for issue in issues
+    )
 
 
 @pytest.mark.parametrize(
