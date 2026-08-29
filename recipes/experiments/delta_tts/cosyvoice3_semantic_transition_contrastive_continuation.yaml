@@ -1,0 +1,23 @@
+extends: cosyvoice3_semantic_transition_contrastive_qualification.yaml
+
+experiment:
+  name: delta-cosyvoice3-semantic-transition-contrastive-continuation
+  description: Continue the qualified previous-token contrastive margin through 105k
+  tags: [experimental, delta-tts, transition-contrastive, continuation]
+
+optimization:
+  max_steps: 105000
+
+tracking:
+  wandb:
+    group: delta-tts-cosyvoice3-transition-objective-continuation
+    job_type: continued-training
+
+extensions:
+  reproduction:
+    declared_deviations:
+      - The complete masked clean-token cross-entropy remains unchanged at every selected position.
+      - At true semantic transitions, a weight-0.1 hinge auxiliary margins the clean target logit one nat above the previous clean-token logit.
+      - Corruption remains independent Bernoulli masking at the sampled noise level.
+      - Training warm-starts the qualified 101k model and data cursor while resetting optimizer, scheduler, and diffusion RNG state.
+      - Checkpoints are emitted every thousand updates through 105k for a locked trajectory evaluation.
