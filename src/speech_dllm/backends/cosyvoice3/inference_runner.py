@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
 from typing import cast
@@ -54,7 +55,12 @@ from speech_dllm.generation import (
     SpeechTokenGenerationResult,
     TargetedRepeatSpanRepairGenerator,
 )
-from speech_dllm.length import PromptTextRatioLength, WeightedCharacterCount
+from speech_dllm.length import (
+    LearnedResidualLength,
+    LearnedResidualLengthArtifact,
+    PromptTextRatioLength,
+    WeightedCharacterCount,
+)
 from speech_dllm.modeling import LoraAdaptation, TrainableParameterState
 from speech_dllm.runtime import CudaProcessMemoryLimit
 from speech_dllm.sampling import (
@@ -935,9 +941,6 @@ def _target_lengths(
     length_recipe = resolved_recipe.recipe.length
     if length_recipe.policy == "oracle":
         raise ValueError("oracle length sampling requires an explicit target_frames value")
-    if length_recipe.policy != "prompt_text_ratio":
-        raise ValueError(f"unsupported inference length policy {length_recipe.policy!r}")
-
     parameters = dict(length_recipe.parameters)
     character_count = WeightedCharacterCount(
         alphanumeric_weight=_number(parameters.pop("alphanumeric_weight", 1.0)),
@@ -948,6 +951,26 @@ def _target_lengths(
     minimum_frames = _integer(parameters.pop("minimum_frames", 1), "minimum_frames")
     maximum_value = parameters.pop("maximum_frames", None)
     maximum_frames = None if maximum_value is None else _integer(maximum_value, "maximum_frames")
+
+    if length_recipe.policy == "learned_residual":
+        artifact_path = _string(parameters.pop("artifact_path", None), "artifact_path")
+        artifact_sha256 = _sha256(parameters.pop("artifact_sha256", None), "artifact_sha256")
+        if parameters:
+            raise ValueError(
+                f"unsupported learned-residual length parameters: {sorted(parameters)}"
+            )
+        estimator = _load_learned_residual_estimator(artifact_path, artifact_sha256)
+        if minimum_frames != estimator.artifact.minimum_frames:
+            raise ValueError("recipe minimum_frames disagrees with the learned length artifact")
+        if maximum_frames != estimator.artifact.maximum_frames:
+            raise ValueError("recipe maximum_frames disagrees with the learned length artifact")
+        return LearnedResidualLength(
+            estimator.artifact,
+            character_count=character_count,
+        ).estimate(prompt_frame_lengths, prompt_text, target_text)
+
+    if length_recipe.policy != "prompt_text_ratio":
+        raise ValueError(f"unsupported inference length policy {length_recipe.policy!r}")
     if parameters:
         raise ValueError(f"unsupported prompt-ratio length parameters: {sorted(parameters)}")
     return PromptTextRatioLength(
@@ -955,6 +978,18 @@ def _target_lengths(
         minimum_frames=minimum_frames,
         maximum_frames=maximum_frames,
     ).estimate(prompt_frame_lengths, prompt_text, target_text)
+
+
+@lru_cache(maxsize=8)
+def _load_learned_residual_estimator(
+    artifact_path: str,
+    artifact_sha256: str,
+) -> LearnedResidualLength:
+    artifact = LearnedResidualLengthArtifact.load(
+        Path(artifact_path).expanduser().resolve(),
+        expected_sha256=artifact_sha256,
+    )
+    return LearnedResidualLength(artifact)
 
 
 def _number(value: object) -> float:
@@ -969,6 +1004,21 @@ def _integer(value: object, name: str) -> int:
     if value <= 0:
         raise ValueError(f"{name} must be positive")
     return value
+
+
+def _string(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise TypeError(f"{name} must be a non-empty string")
+    return value
+
+
+def _sha256(value: object, name: str) -> str:
+    normalized = _string(value, name).lower()
+    if len(normalized) != 64 or any(
+        character not in "0123456789abcdef" for character in normalized
+    ):
+        raise ValueError(f"{name} must contain exactly 64 hexadecimal digits")
+    return normalized
 
 
 def _load_audio(path: Path) -> tuple[torch.Tensor, int]:

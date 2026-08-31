@@ -24,8 +24,13 @@ from speech_dllm.domain.token_generation_stages import (
     GeneratedSpeechTokenLattice,
 )
 from speech_dllm.evaluation import AdaptiveRetryRenderingScope, AdaptiveRetryStopReason
-from speech_dllm.experiments import AdaptiveRepairRecipe, load_recipe
+from speech_dllm.experiments import AdaptiveRepairRecipe, LengthRecipe, load_recipe
 from speech_dllm.generation import SpeechGenerationResult, SpeechTokenGenerationResult
+from speech_dllm.length import (
+    LearnedResidualLengthArtifact,
+    LengthErrorMetrics,
+    LengthEstimatorTrainingEvidence,
+)
 from speech_dllm.sampling import (
     IterativeMaskedSampler,
     adaptive_policy_from_recipe,
@@ -68,6 +73,67 @@ def test_oracle_length_requires_explicit_target_frames() -> None:
         target_text=("target",),
         target_frames=37,
     ).tolist() == [37]
+
+
+def test_learned_residual_length_is_loaded_from_a_pinned_artifact(tmp_path: Path) -> None:
+    resolved = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    artifact_path = tmp_path / "length.json"
+    artifact_sha256 = _length_artifact(coefficients=(0.2, 0, 0, 0, 0, 0)).publish(
+        artifact_path
+    )
+    resolved = replace(
+        resolved,
+        recipe=resolved.recipe.model_copy(
+            update={
+                "length": LengthRecipe(
+                    policy="learned_residual",
+                    parameters={
+                        "artifact_path": str(artifact_path),
+                        "artifact_sha256": artifact_sha256,
+                    },
+                )
+            }
+        ),
+    )
+
+    lengths = _target_lengths(
+        resolved,
+        torch.tensor([20]),
+        prompt_text=("four",),
+        target_text=("eight!!",),
+        target_frames=None,
+    )
+
+    assert lengths.tolist() == [37]
+
+
+def test_learned_residual_length_rejects_an_unpinned_artifact(tmp_path: Path) -> None:
+    resolved = load_recipe(REPOSITORY_ROOT / "recipes/papers/delta_tts/prompt_ratio_length.yaml")
+    artifact_path = tmp_path / "length.json"
+    _length_artifact().publish(artifact_path)
+    resolved = replace(
+        resolved,
+        recipe=resolved.recipe.model_copy(
+            update={
+                "length": LengthRecipe(
+                    policy="learned_residual",
+                    parameters={
+                        "artifact_path": str(artifact_path),
+                        "artifact_sha256": "0" * 64,
+                    },
+                )
+            }
+        ),
+    )
+
+    with pytest.raises(ValueError, match="digest mismatch"):
+        _target_lengths(
+            resolved,
+            torch.tensor([20]),
+            prompt_text=("four",),
+            target_text=("eight!!",),
+            target_frames=None,
+        )
 
 
 def test_adaptive_inference_reuses_conditioning_selects_retry_and_charges_both_attempts(
@@ -137,6 +203,37 @@ def test_adaptive_inference_reuses_conditioning_selects_retry_and_charges_both_a
     assert all(
         attempt.candidate_token_path is not None and attempt.candidate_token_path.is_file()
         for attempt in adaptive.attempts
+    )
+
+
+def _length_artifact(
+    *,
+    coefficients: tuple[float, ...] = (0, 0, 0, 0, 0, 0),
+) -> LearnedResidualLengthArtifact:
+    metrics = LengthErrorMetrics(
+        sample_count=2,
+        mean_absolute_relative_error=0.1,
+        p05_prediction_to_target_ratio=0.8,
+        p50_prediction_to_target_ratio=1.0,
+        p95_prediction_to_target_ratio=1.2,
+    )
+    return LearnedResidualLengthArtifact(
+        feature_means=(0, 0, 0, 0, 0, 0),
+        feature_scales=(1, 1, 1, 1, 1, 1),
+        coefficients=coefficients,
+        minimum_log_residual=-1,
+        maximum_log_residual=1,
+        training=LengthEstimatorTrainingEvidence(
+            manifest_sha256="0" * 64,
+            token_cache_sha256="1" * 64,
+            prompt_pairing_seed=42,
+            training_splits=("train",),
+            validation_splits=("validation",),
+            baseline_training_metrics=metrics,
+            fitted_training_metrics=metrics,
+            baseline_validation_metrics=metrics,
+            fitted_validation_metrics=metrics,
+        ),
     )
 
 

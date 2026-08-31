@@ -15,6 +15,7 @@ from speech_dllm.length.learned_residual_length import (
     LENGTH_FEATURE_NAMES,
     LearnedResidualLengthArtifact,
     LengthErrorMetrics,
+    LengthEstimatorFitSettings,
     LengthEstimatorTrainingEvidence,
     length_feature_vector,
 )
@@ -35,26 +36,6 @@ class LengthTrainingExample:
             raise ValueError("prompt_frames and target_frames must be positive")
         if not self.prompt_text.strip() or not self.target_text.strip():
             raise ValueError("prompt_text and target_text must not be blank")
-
-
-@dataclass(frozen=True, slots=True)
-class LengthEstimatorFitSettings:
-    """Numerically stable controls for deterministic robust log-linear fitting."""
-
-    ridge_penalty: float = 1e-3
-    huber_delta: float = 0.15
-    maximum_iterations: int = 25
-    residual_quantile: float = 0.005
-
-    def __post_init__(self) -> None:
-        if self.ridge_penalty < 0 or not math.isfinite(self.ridge_penalty):
-            raise ValueError("ridge_penalty must be finite and non-negative")
-        if self.huber_delta <= 0 or not math.isfinite(self.huber_delta):
-            raise ValueError("huber_delta must be finite and positive")
-        if self.maximum_iterations <= 0:
-            raise ValueError("maximum_iterations must be positive")
-        if not 0 <= self.residual_quantile < 0.5:
-            raise ValueError("residual_quantile must be in [0, 0.5)")
 
 
 def paired_length_examples(
@@ -156,6 +137,7 @@ def fit_learned_residual_length(
             prompt_pairing_seed=prompt_pairing_seed,
             training_splits=training_splits,
             validation_splits=validation_splits,
+            fit_settings=selected_settings,
             baseline_training_metrics=_metrics(training_baselines, training_target_frames),
             fitted_training_metrics=_metrics(fitted_training, training_target_frames),
             baseline_validation_metrics=_metrics(validation_baselines, validation_target_frames),

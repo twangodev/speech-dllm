@@ -39,6 +39,17 @@ class LengthErrorMetrics(BaseModel):
     p95_prediction_to_target_ratio: float = Field(gt=0, allow_inf_nan=False)
 
 
+class LengthEstimatorFitSettings(BaseModel):
+    """Numerically stable controls persisted with every fitted artifact."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ridge_penalty: float = Field(default=1e-3, ge=0, allow_inf_nan=False)
+    huber_delta: float = Field(default=0.15, gt=0, allow_inf_nan=False)
+    maximum_iterations: int = Field(default=25, gt=0)
+    residual_quantile: float = Field(default=0.005, ge=0, lt=0.5, allow_inf_nan=False)
+
+
 class LengthEstimatorTrainingEvidence(BaseModel):
     """Data identity and held-out evidence attached to a fitted estimator."""
 
@@ -49,6 +60,7 @@ class LengthEstimatorTrainingEvidence(BaseModel):
     prompt_pairing_seed: int = Field(ge=0)
     training_splits: tuple[str, ...] = Field(min_length=1)
     validation_splits: tuple[str, ...] = Field(min_length=1)
+    fit_settings: LengthEstimatorFitSettings = Field(default_factory=LengthEstimatorFitSettings)
     baseline_training_metrics: LengthErrorMetrics
     fitted_training_metrics: LengthErrorMetrics
     baseline_validation_metrics: LengthErrorMetrics

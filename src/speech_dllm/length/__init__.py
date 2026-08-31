@@ -6,6 +6,7 @@ from speech_dllm.length.learned_residual_length import (
     LearnedResidualLength,
     LearnedResidualLengthArtifact,
     LengthErrorMetrics,
+    LengthEstimatorFitSettings,
     LengthEstimatorTrainingEvidence,
     length_feature_vector,
 )
@@ -15,7 +16,6 @@ from speech_dllm.length.prompt_text_ratio_length import (
     WeightedCharacterCount,
 )
 from speech_dllm.length.residual_training import (
-    LengthEstimatorFitSettings,
     LengthTrainingExample,
     fit_learned_residual_length,
     paired_length_examples,

@@ -37,6 +37,7 @@ from speech_dllm.data.corpora import (
     LibriTtsCorpus,
 )
 from speech_dllm.data.speech_manifest import CorpusManifest, write_manifest_parquet
+from speech_dllm.data.speech_token_cache import TokenCacheReader
 from speech_dllm.evaluation import (
     SEED_TTS_ENGLISH_CASE_COUNT,
     SEED_TTS_EVAL_REVISION,
@@ -67,6 +68,7 @@ from speech_dllm.evaluation import (
     score_reference_pacing,
 )
 from speech_dllm.experiments.recipe_loading import load_recipe, with_sampling_steps
+from speech_dllm.length import fit_learned_residual_length, paired_length_examples
 from speech_dllm.runtime import (
     DiskSpaceCheck,
     ExecutableCheck,
@@ -111,6 +113,9 @@ DEFAULT_LIBRITTS_ROOT = DEFAULT_DATA_ROOT / "datasets" / "libritts" / "LibriTTS"
 DEFAULT_LIBRITTS_MANIFEST = DEFAULT_DATA_ROOT / "manifests" / "libritts.parquet"
 DEFAULT_TOKEN_CACHE_ROOT = DEFAULT_DATA_ROOT / "token-cache"
 DEFAULT_TOKEN_WORKSPACE_ROOT = DEFAULT_DATA_ROOT / "staging" / "token-extraction"
+DEFAULT_LENGTH_ESTIMATOR = (
+    DEFAULT_DATA_ROOT / "length-estimators" / "cosyvoice3-libritts-residual-v1.json"
+)
 COSYVOICE_REVISION = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
 
 
@@ -448,6 +453,84 @@ def prepare_cosyvoice3_token_cache(
                     else None
                 ),
                 "workspace": str(result.workspace_path.resolve()),
+            }
+        )
+    )
+
+
+@app.command("fit-length-estimator")
+def fit_length_estimator(
+    recipe_path: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="CosyVoice recipe defining the corpus and prompt-pairing seed.",
+        ),
+    ],
+    output_path: Annotated[
+        Path,
+        typer.Option(help="Portable learned-length artifact to publish."),
+    ] = DEFAULT_LENGTH_ESTIMATOR,
+    model_directory: Annotated[
+        Path,
+        typer.Option(help="Pinned local CosyVoice3 snapshot containing the tokenizer."),
+    ] = DEFAULT_COSYVOICE_MODEL_ROOT,
+) -> None:
+    """Fit a deterministic prompt-conditioned duration correction on cached tokens."""
+
+    resolved = load_recipe(recipe_path, validators=(RegisteredBackendRecipeValidator(),))
+    recipe = resolved.recipe
+    if recipe.backend.name != "cosyvoice3":
+        raise typer.BadParameter("length fitting currently requires backend.name='cosyvoice3'")
+    if recipe.data.manifest is None or recipe.data.token_cache_root is None:
+        raise typer.BadParameter("recipe must define data.manifest and data.token_cache_root")
+    if not recipe.data.train_splits or not recipe.data.validation_splits:
+        raise typer.BadParameter("recipe must define non-empty train_splits and validation_splits")
+    if recipe.backend.upstream_revision is None:
+        raise typer.BadParameter("recipe must pin backend.upstream_revision")
+    if recipe.backend.checkpoint is None:
+        raise typer.BadParameter("recipe must pin backend.checkpoint")
+
+    _, checkpoint_revision = parse_hugging_face_checkpoint(recipe.backend.checkpoint)
+    CosyVoice3ModelSnapshot(model_directory, checkpoint_revision).qualify()
+    manifest = CorpusManifest.from_parquet(recipe.data.manifest)
+    fingerprint = cosyvoice3_token_cache_fingerprint(
+        manifest,
+        tokenizer_checkpoint=model_directory / TOKENIZER_FILENAME,
+        backend_revision=recipe.backend.upstream_revision,
+    )
+    token_cache = TokenCacheReader(
+        Path(recipe.data.token_cache_root) / fingerprint.digest,
+        expected_fingerprint=fingerprint,
+    )
+    artifact = fit_learned_residual_length(
+        paired_length_examples(
+            manifest,
+            token_cache,
+            splits=recipe.data.train_splits,
+            prompt_pairing_seed=recipe.experiment.seed,
+        ),
+        paired_length_examples(
+            manifest,
+            token_cache,
+            splits=recipe.data.validation_splits,
+            prompt_pairing_seed=recipe.experiment.seed,
+        ),
+        manifest_sha256=manifest.digest,
+        token_cache_sha256=token_cache.fingerprint.digest,
+        prompt_pairing_seed=recipe.experiment.seed,
+        training_splits=recipe.data.train_splits,
+        validation_splits=recipe.data.validation_splits,
+    )
+    artifact_sha256 = artifact.publish(output_path)
+    console.print_json(
+        json.dumps(
+            {
+                "artifact_path": str(output_path.resolve()),
+                "artifact_sha256": artifact_sha256,
+                "training": artifact.training.model_dump(mode="json"),
             }
         )
     )
