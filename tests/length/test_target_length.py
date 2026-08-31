@@ -39,6 +39,19 @@ def test_learned_residual_scales_prompt_ratio_estimate() -> None:
     assert estimated.item() == 45
 
 
+def test_learned_residual_applies_an_explicit_duration_scale() -> None:
+    estimator = LearnedResidualLength(_artifact(), duration_scale=1.2)
+
+    estimated = estimator.estimate(torch.tensor([20]), ("four",), ("eight!!",))
+
+    assert estimated.item() == 36
+
+
+def test_learned_residual_rejects_an_invalid_duration_scale() -> None:
+    with pytest.raises(ValueError, match="duration_scale"):
+        LearnedResidualLength(_artifact(), duration_scale=0)
+
+
 def test_length_artifact_rejects_unknown_feature_order() -> None:
     with pytest.raises(ValueError, match="feature_names"):
         _artifact(feature_names=tuple(reversed(LENGTH_FEATURE_NAMES)))

@@ -955,6 +955,7 @@ def _target_lengths(
     if length_recipe.policy == "learned_residual":
         artifact_path = _string(parameters.pop("artifact_path", None), "artifact_path")
         artifact_sha256 = _sha256(parameters.pop("artifact_sha256", None), "artifact_sha256")
+        duration_scale = _number(parameters.pop("duration_scale", 1.0))
         if parameters:
             raise ValueError(
                 f"unsupported learned-residual length parameters: {sorted(parameters)}"
@@ -967,6 +968,7 @@ def _target_lengths(
         return LearnedResidualLength(
             estimator.artifact,
             character_count=character_count,
+            duration_scale=duration_scale,
         ).estimate(prompt_frame_lengths, prompt_text, target_text)
 
     if length_recipe.policy != "prompt_text_ratio":

@@ -141,9 +141,13 @@ class LearnedResidualLength:
         artifact: LearnedResidualLengthArtifact,
         *,
         character_count: WeightedCharacterCount = _DEFAULT_CHARACTER_COUNT,
+        duration_scale: float = 1.0,
     ) -> None:
+        if duration_scale <= 0 or not math.isfinite(duration_scale):
+            raise ValueError("duration_scale must be finite and positive")
         self.artifact = artifact
         self.character_count = character_count
+        self.duration_scale = duration_scale
 
     def estimate(
         self,
@@ -196,7 +200,7 @@ class LearnedResidualLength:
         baseline_frames = prompt_frames * target_units / prompt_units
         estimate = max(
             self.artifact.minimum_frames,
-            round(baseline_frames * math.exp(bounded_log_residual)),
+            round(baseline_frames * math.exp(bounded_log_residual) * self.duration_scale),
         )
         if self.artifact.maximum_frames is not None:
             estimate = min(estimate, self.artifact.maximum_frames)

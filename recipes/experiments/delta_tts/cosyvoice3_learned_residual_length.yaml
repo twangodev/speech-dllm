@@ -11,6 +11,7 @@ length:
   parameters:
     artifact_path: /home/jding/speech-dllm-data/length-estimators/cosyvoice3-libritts-residual-v1.json
     artifact_sha256: 9f09f79e15c52639ebb4247a8625abd36457870a9a2afa3982bf02ee627c0645
+    duration_scale: 1.0
     alphanumeric_weight: 1.0
     punctuation_weight: 0.5
     whitespace_weight: 0.25

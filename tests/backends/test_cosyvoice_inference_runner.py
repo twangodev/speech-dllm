@@ -90,6 +90,7 @@ def test_learned_residual_length_is_loaded_from_a_pinned_artifact(tmp_path: Path
                     parameters={
                         "artifact_path": str(artifact_path),
                         "artifact_sha256": artifact_sha256,
+                        "duration_scale": 1.2,
                     },
                 )
             }
@@ -104,7 +105,7 @@ def test_learned_residual_length_is_loaded_from_a_pinned_artifact(tmp_path: Path
         target_frames=None,
     )
 
-    assert lengths.tolist() == [37]
+    assert lengths.tolist() == [44]
 
 
 def test_learned_residual_length_rejects_an_unpinned_artifact(tmp_path: Path) -> None:
