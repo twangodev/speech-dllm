@@ -1,0 +1,27 @@
+extends: ../../papers/delta_tts/prompt_ratio_length.yaml
+
+experiment:
+  name: delta-cosyvoice3-learned-residual-length
+  seed: 42
+  description: CosyVoice3 diffusion with a learned prompt-conditioned duration correction
+  tags: [delta-tts, learned-length, duration-ablation]
+
+length:
+  policy: learned_residual
+  parameters:
+    artifact_path: /home/jding/speech-dllm-data/length-estimators/cosyvoice3-libritts-residual-v1.json
+    artifact_sha256: 9f09f79e15c52639ebb4247a8625abd36457870a9a2afa3982bf02ee627c0645
+    alphanumeric_weight: 1.0
+    punctuation_weight: 0.5
+    whitespace_weight: 0.25
+
+tracking:
+  wandb:
+    run_name: cosyvoice3-learned-residual-length-cv3-speed-en10
+    tags: [delta-tts, learned-length, cv3-speed]
+
+extensions:
+  reproduction:
+    classification: experimental-extension
+    declared_deviations:
+      - Target frame counts use a robust residual model fitted on LibriTTS token-cache lengths.
